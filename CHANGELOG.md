@@ -6,6 +6,8 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.5.5] - 2026-11-30
+
 ### Fixed
 
 - Reserved shortcuts are enforced when bindings load, not only when they are
