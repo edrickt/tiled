@@ -509,6 +509,98 @@ extension ReflowTests {
             "undo leaves the evicted window at its sized frame")
     }
 
+    func testReflowSurvivorSilentIgnoreRollsBackTheOccupancyWithoutForgettingIt() {
+        // Two left sixths; the bottom leaves, the top grows into the left
+        // third. The app ignores the grow write, so the late check must
+        // return the occupancy to the sixth the window visibly holds:
+        // discarding the record (the placement rollback) would untile a
+        // window that is still on screen.
+        let survivor = gateway.addWindow(frame: CGRect(x: 0, y: 0, width: 700, height: 500))
+        gateway.focused = survivor
+        controller.handle(slot: .sixthTopLeft)
+        let survivorID = controller.registeredID(for: survivor)!
+        let leaver = gateway.addWindow(frame: CGRect(x: 100, y: 500, width: 700, height: 400))
+        gateway.focused = leaver
+        controller.handle(slot: .sixthBottomLeft)
+        let leaverID = controller.registeredID(for: leaver)!
+        gateway.silentIgnore.insert(survivor)
+        let before = harness.verifyFires.count
+        var lateReceipts: [ActionReceipt] = []
+        controller.onLateReceipt = { lateReceipts.append($0) }
+
+        gateway.focused = leaver
+        controller.handleEvict()
+
+        XCTAssertEqual(
+            canvas.state.slot(of: survivorID), .sixthLeft,
+            "the survivor grew in state")
+        XCTAssertEqual(
+            harness.verifyFires.count, before + 2,
+            "the leaver's restore and the survivor's growth each need a late check")
+        for fire in Array(harness.verifyFires[before...]) { fire() }
+
+        XCTAssertEqual(
+            canvas.state.slot(of: survivorID), .sixthTopLeft,
+            "the ignored growth rolls the occupancy back to the visible sixth")
+        XCTAssertNil(
+            canvas.state.slot(of: leaverID),
+            "the freed bottom-left sixth stays empty")
+        XCTAssertNotNil(
+            canvas.records[survivorID],
+            "the survivor keeps its record: it never left the screen")
+        XCTAssertEqual(
+            canvas.error,
+            MenuText.growthIgnoredAnnouncement(windowName: "TestApp"),
+            "the ignore is narrated instead of claiming the survivor grew")
+        XCTAssertFalse(
+            canvas.undoStack.isEmpty,
+            "the event's undo chapter survives the late rollback")
+        XCTAssertEqual(
+            lateReceipts.last?.announcement,
+            MenuText.growthIgnoredAnnouncement(windowName: "TestApp"),
+            "the late receipt speaks the same sentence the menu carries")
+    }
+
+    /// A re-housed window that then grew is in both the placement's and
+    /// the growth's verification lists. The growth check has to be the one
+    /// that survives scheduling: the placement rollback would release the
+    /// record of a window still tiled on screen.
+    func testARehousedWindowThatGrewIsJudgedByItsGrowthCheck() {
+        let a = gateway.addWindow(frame: CGRect(x: 0, y: 0, width: 800, height: 600))
+        gateway.focused = a
+        controller.handle(slot: .sixthsLeftTwoThirds)
+        let aID = controller.registeredID(for: a)!
+        let b = gateway.addWindow(frame: CGRect(x: 1200, y: 100, width: 500, height: 400))
+        gateway.focused = b
+        controller.handle(slot: .sixthRight)
+        gateway.silentIgnore.insert(a)
+        let before = harness.verifyFires.count
+
+        gateway.focused = b
+        controller.handle(slot: .sixthLeft)
+
+        XCTAssertEqual(
+            canvas.state.slot(of: aID), .sixthsRightTwoThirds,
+            "the re-housed window grew into the requester's vacated third")
+        XCTAssertGreaterThan(harness.verifyFires.count, before)
+        // The growth check is scheduled last, so this is the one the
+        // register would keep and the one the test can judge.
+        harness.verifyFires.last?()
+
+        XCTAssertEqual(
+            canvas.state.slot(of: aID), .sixthMiddle,
+            "the ignored growth rolls back one step, to the re-house slot")
+        XCTAssertNotNil(
+            canvas.records[aID],
+            "the window is still tiled on screen, so its record and slot stay")
+        XCTAssertEqual(
+            canvas.error,
+            MenuText.growthIgnoredAnnouncement(windowName: "TestApp"))
+        XCTAssertFalse(
+            canvas.undoStack.isEmpty,
+            "the re-house event's undo chapter survives")
+    }
+
     func testMoveToFreeSlotReflowsVacatedCells() {
         let a = gateway.addWindow(frame: CGRect(x: 0, y: 0, width: 800, height: 600))
         gateway.focused = a
@@ -531,7 +623,7 @@ extension ReflowTests {
         XCTAssertEqual(gateway.frame(of: c), expectedRect(.sixthsRightTwoThirds, for: c))
     }
 
-    func testMoveReflowIsUndoableWithoutMovingTheRequester() {
+    func testMoveReflowUndoReturnsTheRequesterToItsVacatedSlot() {
         let a = gateway.addWindow(frame: CGRect(x: 0, y: 0, width: 800, height: 600))
         gateway.focused = a
         controller.handle(slot: .sixthTopLeft)
@@ -546,11 +638,18 @@ extension ReflowTests {
 
         controller.undoLastDisplacement()
 
-        XCTAssertEqual(canvas.state.slot(of: 3), .sixthRight, "the survivor returns")
-        XCTAssertEqual(gateway.frame(of: c), expectedRect(.sixthRight, for: c))
         XCTAssertEqual(
-            canvas.state.slot(of: 2), .sixthBottomLeft,
-            "the requester keeps the slot it chose")
+            canvas.state.slot(of: 3), .sixthRight,
+            "the survivor returns to the slot it held before the reflow")
+        XCTAssertEqual(gateway.frame(of: c), expectedRect(.sixthRight, for: c))
+        let requesterID = controller.registeredID(for: b)
+        XCTAssertNotNil(requesterID, "the mover is re-observed by the undo")
+        if let requesterID {
+            XCTAssertEqual(
+                canvas.state.slot(of: requesterID), .sixthMiddle,
+                "one undo returns the mover to the slot it vacated")
+            XCTAssertEqual(gateway.frame(of: b), expectedRect(.sixthMiddle, for: b))
+        }
     }
 
     func testUntileReflows() {

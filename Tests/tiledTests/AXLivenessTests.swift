@@ -236,6 +236,27 @@ final class AXLivenessTests: XCTestCase {
             "the app lists no windows at all: the window is really gone")
     }
 
+    /// The within-a-point tolerance is inclusive at its boundary. A
+    /// window whose app rounded one edge by exactly a point is still the
+    /// same window: the old exclusive comparison read that rounding as
+    /// absence and confirmed death for a live window.
+    func testExactlyOnePointOfDriftIsStillMembership() {
+        let baseline = CGRect(x: 0, y: 0, width: 400, height: 300)
+        let drifted = CGRect(x: 1, y: 0, width: 400, height: 300)
+        let pass = LiveWindowGateway.livenessPass(
+            probe: LiveWindowGateway.LivenessProbe(error: .invalidUIElement, frame: nil),
+            baseline: baseline,
+            appAnswer: LiveWindowGateway.AppWindowAnswer(
+                appWindowsError: .success, listedFrames: [drifted], processAlive: true,
+                identityListed: false, identityFrame: nil))
+        XCTAssertEqual(
+            pass.verdict, .unknown,
+            "one point of rounding is the same window: a maybe, never death")
+        XCTAssertEqual(
+            pass.baseline, baseline,
+            "the identity did not name the window, so no baseline refresh")
+    }
+
     // MARK: Bounded failed-probe fan-out (TO-01)
 
     /// A failed probe used to read every listed window's frame: two

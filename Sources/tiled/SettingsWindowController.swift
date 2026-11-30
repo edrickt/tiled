@@ -84,11 +84,18 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     /// app cannot be observed headlessly, so a test pins the call path.
     var onRaise: (() -> Void)?
 
-    init(settings: AppSettings, hotkeyStore: HotkeyStore = HotkeyStore()) {
+    init(
+        settings: AppSettings,
+        hotkeyStore: HotkeyStore = HotkeyStore(),
+        defaults: UserDefaults = .standard
+    ) {
         self.settings = settings
         self.welcomeTab = WelcomeTab(hotkeyStore: hotkeyStore)
         self.generalTab = GeneralTab(settings: settings)
-        self.shortcutsTab = ShortcutsTab(hotkeyStore: hotkeyStore)
+        // The Shortcuts tab persists its collapsed sections and shortcut
+        // park here. Forward the caller's suite so tests never write the
+        // xctest host's standard domain.
+        self.shortcutsTab = ShortcutsTab(hotkeyStore: hotkeyStore, defaults: defaults)
         super.init(window: Self.makeWindow())
         // The window reports live resizes here so a Shortcuts rebuild uses
         // the size the user actually resized to, not the build-time one.
@@ -308,20 +315,25 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     /// Re-reads the guide's two live facts: the bindings it teaches and
     /// the permission warning. Every show path goes through here, so a
     /// provider assigned after the tab was built can never leave either
-    /// half stale.
+    /// half stale. The permission refresh is silent: opening the guide is
+    /// not a trust flip, and the shell announces a real flip from the
+    /// selected tab only.
     private func refreshWelcome() {
         welcomeTab.refreshShortcutInstructions()
-        welcomeTab.refreshPermissionState()
+        welcomeTab.refreshPermissionState(announce: false)
     }
 
     /// The delegate's permission poll calls this when Accessibility
     /// trust may have flipped, so open windows re-probe immediately
     /// instead of showing a stale warning (or hiding a needed one)
-    /// until the next show().
+    /// until the next show(). Every tab must update its row, but only the
+    /// selected tab speaks: one trust flip is one sentence, not three
+    /// queued copies from tabs the user cannot see.
     func permissionStateDidChange() {
-        welcomeTab.refreshPermissionState()
-        generalTab.refreshPermissionState()
-        shortcutsTab.refreshPermissionState()
+        let selected = tabView.selectedTabViewItem?.identifier as? String
+        welcomeTab.refreshPermissionState(announce: selected == "welcome")
+        generalTab.refreshPermissionState(announce: selected == "general")
+        shortcutsTab.refreshPermissionState(announce: selected == "shortcuts")
     }
 
     /// Tiling has started (the permission grant or a trusted launch): the

@@ -324,10 +324,6 @@ final class LiveWindowGateway: WindowGateway {
     /// router can list the app's windows and so the notification can be
     /// removed. Keyed by pid, alongside the shared observers.
     private var creationAppElements: [pid_t: AXUIElement] = [:]
-    /// App-element token (CFHash) -> pid: the creation notification
-    /// arrives with the app element's token, which names no window, so
-    /// this map routes it to the pid whose window list holds the newborn.
-    private var creationPIDs: [UInt: pid_t] = [:]
     /// Window tokens already seen per pid, baselined at subscription:
     /// windows open before the subscription predate it, so only later
     /// creations route to the callback.
@@ -655,6 +651,14 @@ final class LiveWindowGateway: WindowGateway {
         else { return }
         if let key = binding.observedKey {
             registry.forget(key: key)
+            // A creation subscription keeps the pid's observer alive past
+            // its last window, but the released element's three
+            // notifications would keep it (and its now-closed window)
+            // retained for the whole process. Best effort: the element may
+            // already be gone.
+            if let element = binding.element, let observer = observers[binding.pid] {
+                removeChanges(on: observer, element: element)
+            }
         }
         if !bindings.values.contains(where: { $0.pid == binding.pid }) {
             // A birth subscription outlives any one window: the app is
@@ -779,11 +783,19 @@ final class LiveWindowGateway: WindowGateway {
             // reads each cost that timeout, while a responsive app answers
             // its whole list in microseconds — which is what lets the death
             // standard still prove an absence instead of parking the slot
-            // as an unprunable "unknown".
+            // as an unprunable "unknown". The listed elements are fresh
+            // from the app, so the timeout applied to the held element at
+            // registration does not cover them; each must be bounded
+            // before its read or one hung attribute read outlasts the
+            // whole budget.
             let (listedFrames, identityFrame) = Self.listedFrameAnswers(
                 count: list.count, identityIndex: identityIndex,
                 baseline: binding.lastFrame, now: now,
-                read: { Self.frame(of: list[$0]) })
+                read: { index in
+                    let listed = list[index]
+                    Self.applyMessagingTimeout(listed)
+                    return Self.frame(of: listed)
+                })
             appAnswer = Self.AppWindowAnswer(
                 appWindowsError: listError, listedFrames: listedFrames,
                 processAlive: processAlive, identityListed: identityIndex != nil,
@@ -949,7 +961,6 @@ final class LiveWindowGateway: WindowGateway {
     /// the runloop retains forever once added.
     private func pruneObserver(for pid: pid_t) {
         let keys = registry.forget(pid: pid)
-        creationPIDs = creationPIDs.filter { $0.value != pid }
         creationAppElements[pid] = nil
         creationSeenTokens[pid] = nil
         guard let observer = observers[pid] else { return }
@@ -962,10 +973,19 @@ final class LiveWindowGateway: WindowGateway {
     }
 
     /// Frames within a point of each other: the cached last-read frame
-    /// and a fresh read of the same window differ only by rounding.
+    /// and a fresh read of the same window differ only by rounding. The
+    /// point is inclusive: exactly one point of drift is still the same
+    /// window, and an exclusive comparison untiled live windows whose
+    /// app rounded a single edge.
+    private static let framesCloseTolerance: CGFloat = 1
+
+    /// Whether two frames of the same window differ by no more than
+    /// `framesCloseTolerance` on every edge.
     private static func framesClose(_ a: CGRect, _ b: CGRect) -> Bool {
-        abs(a.minX - b.minX) < 1 && abs(a.minY - b.minY) < 1
-            && abs(a.width - b.width) < 1 && abs(a.height - b.height) < 1
+        abs(a.minX - b.minX) <= Self.framesCloseTolerance
+            && abs(a.minY - b.minY) <= Self.framesCloseTolerance
+            && abs(a.width - b.width) <= Self.framesCloseTolerance
+            && abs(a.height - b.height) <= Self.framesCloseTolerance
     }
 
     /// Churn matches within two points: rounding, plus a point of
@@ -1147,10 +1167,14 @@ final class LiveWindowGateway: WindowGateway {
         // again when Accessibility trust arrives; reading every running
         // app's window list before the registry's dedupe repeated the whole
         // launch sweep at exactly the moment the app must become responsive.
-        guard registry.needsWork(key: key) else { return }
+        // A missing baseline is the exception: the first sweep's list would
+        // not read, so the retry seeds it now even though the registration
+        // has nothing to do. Without that, a later creation reports the
+        // app's pre-existing windows as births.
+        guard registry.needsWork(key: key) || creationSeenTokens[pid] == nil
+        else { return }
         seedSeenWindows(pid: pid)
         creationAppElements[pid] = appElement
-        creationPIDs[key] = pid
         switch registry.begin(key: key, pid: pid) {
         case .skip:
             return
@@ -1437,7 +1461,11 @@ final class LiveWindowGateway: WindowGateway {
             else { continue }
             seen.insert(token)
             // The one frame read this element gets: the churn match and the
-            // callback both use it, so the list diff never reads twice.
+            // callback both use it, so the list diff never reads twice. The
+            // element is fresh from the app's list, so bound it first: the
+            // read budget's clock only advances at a read's return, and an
+            // unbounded attribute read would block ~6 s per listed window.
+            Self.applyMessagingTimeout(element)
             newborns.append((element, Self.frame(of: element)))
         }
         creationSeenTokens[pid] = seen
@@ -2359,14 +2387,19 @@ final class LiveWindowGateway: WindowGateway {
             NSLog("Tiled: [DEBUG-obs] notification %@ arrived", notification)
         }
         // A creation notification arrives with the newborn window's
-        // element, never the subscribed app element: the owner read off
-        // the delivered element names the pid, and the app element's
-        // token map stays as the fallback. The element itself is the
-        // birth's geometry: the direct path reads it once and hands it
-        // over for the record.
+        // element, never the subscribed app element: the callback token
+        // hashes that window, so an app-element token map could never
+        // route it. The owner must come from the delivered element itself
+        // (the live driver's `AXUIElementGetPid`); a test may pass the pid
+        // directly. Without an owner the delivery is unroutable and drops.
+        // The element itself is the birth's geometry: the direct path
+        // reads it once and hands it over for the record.
         if notification == kAXWindowCreatedNotification as String {
-            if let pid = pid ?? creationPIDs[token] {
-                windowCreated(pid: pid, element: element)
+            let owner =
+                pid
+                ?? element.flatMap { LiveAXObserverDriver.creationPid(from: $0) }
+            if let owner {
+                windowCreated(pid: owner, element: element)
             }
             return
         }
@@ -2472,7 +2505,13 @@ final class LiveWindowGateway: WindowGateway {
             CFGetTypeID(rawWin) == AXUIElementGetTypeID()
         else { return nil }
 
-        return (rawWin as! AXUIElement, pid)
+        // The focused window is a fresh copy, never the registered element
+        // that already carries the timeout: bound it here, before
+        // `handle(for:)` reads its frame, or one hung app blocks focus
+        // resolution for the default ~6 s per attribute.
+        let window = rawWin as! AXUIElement
+        Self.applyMessagingTimeout(window)
+        return (window, pid)
     }
 
     // MARK: Liveness

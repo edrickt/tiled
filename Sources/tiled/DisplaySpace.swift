@@ -104,9 +104,12 @@ struct ScreenInfo {
     var displayID: CGDirectDisplayID = 0
 }
 
-/// Provides the current display set. The controller calls it on every
-/// tiling action (never cached), so replugs and rearranges take effect
-/// without an observer: a display's state appears on first use.
+/// Provides the current display set. The production list is memoized for
+/// read-only surfaces (the status glyph and menu rows) but invalidated at
+/// every canvas mutation before frames are re-resolved, so a Dock or
+/// menu-bar change that posts no display notification still reaches an
+/// action's geometry. A test-injected provider is already live and stays
+/// refresh-free: it reads fresh on every call.
 typealias ScreenProvider = () -> [ScreenInfo]
 
 #if canImport(AppKit)
@@ -135,8 +138,9 @@ final class ScreenInventory {
         self.read = read
         // Registered before the controller's own display observer, so a
         // notification that reasserts the layout already sees the fresh
-        // list; the controller also invalidates explicitly, because that
-        // ordering is a convenience, not a contract.
+        // list; the controller also invalidates explicitly, and every
+        // canvas mutation drops the memo through the directory's refresh
+        // hook, because that ordering is a convenience, not a contract.
         observer = NotificationCenter.default.addObserver(
             forName: NSApplication.didChangeScreenParametersNotification,
             object: nil, queue: .main

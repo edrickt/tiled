@@ -60,6 +60,39 @@ final class LiveGatewayWiringTests: XCTestCase {
             "an already-observed app is not re-read on the post-trust sweep")
     }
 
+    /// A first sweep whose window list would not read leaves no baseline.
+    /// The already-registered observer then has no work, so the second
+    /// subscribe used to skip the seed too; a later creation reported the
+    /// app's pre-existing windows as births.
+    func testAnUnreadableBaselineIsRetriedAndTheOldWindowIsNotABirth() {
+        let pid: pid_t = 999_997
+        let oldWindow = AXUIElementCreateApplication(pid)
+        var reads = 0
+        let gateway = makeGateway(
+            runningProcessIDs: { [pid] },
+            windowList: { _ in
+                reads += 1
+                return reads == 1 ? nil : [oldWindow]
+            })
+        var births: [WindowHandle] = []
+        gateway.observeWindowCreations { handle, _ in births.append(handle) }
+        XCTAssertEqual(reads, 1, "the app's list would not read")
+
+        gateway.observeWindowCreations { handle, _ in births.append(handle) }
+
+        XCTAssertEqual(
+            reads, 2,
+            "the second subscribe retries the missing baseline even though the observer is registered")
+        gateway.handleAXNotification(
+            notification: kAXWindowCreatedNotification as String,
+            token: UInt(CFHash(oldWindow)), pid: pid, element: oldWindow)
+        XCTAssertEqual(
+            reads, 2,
+            "the baselined window routes as already known; no list-diff fallback")
+        XCTAssertTrue(
+            births.isEmpty, "a window open before the subscription is never a birth")
+    }
+
     // MARK: Churned identity unregisters (TO-07)
 
     /// An app that replaces its window element (Terminal does on every tab
@@ -413,10 +446,11 @@ final class LiveGatewayWiringTests: XCTestCase {
             "resolution reads the proxy, never the app")
     }
 
-    func testCreationNotificationWithExplicitPidIgnoresTheTokenMap() {
-        // A known pid from the delivered element wins over whatever the
-        // token map says: an unlistable pid draws no birth instead of
-        // routing somewhere stale.
+    func testCreationNotificationForAnUnlistablePidDrawsNoBirth() {
+        // A creation with an explicit owner whose app cannot list windows
+        // has nothing to adopt: an unlistable pid draws no birth instead
+        // of routing somewhere stale. (The owner is the delivered
+        // window's pid, never the subscribed app element's token.)
         let gateway = makeGateway()
         var births = 0
         gateway.observeWindowCreations { _, _ in births += 1 }
@@ -427,9 +461,11 @@ final class LiveGatewayWiringTests: XCTestCase {
         XCTAssertEqual(births, 0, "an unlistable pid draws no birth")
     }
 
-    func testCreationNotificationWithoutPidOrMapEntryMissesSilently() {
-        // Neither an owner nor a mapped token: the creation is
-        // unroutable and must miss without crashing, exactly as before.
+    func testCreationNotificationWithoutAnOwnerMissesSilently() {
+        // A creation whose delivered element could not name its pid (and
+        // with no test-supplied owner) is unroutable: the app element's
+        // token cannot stand in, because the callback token hashes the
+        // newborn window. It must miss without crashing.
         let gateway = makeGateway()
         var births = 0
         gateway.observeWindowCreations { _, _ in births += 1 }
@@ -918,6 +954,33 @@ final class LiveGatewayWiringTests: XCTestCase {
         XCTAssertEqual(
             driver.removedRunLoopSources.count, 1,
             "the pid's last handle prunes the observer and its runloop source")
+    }
+
+    func testReleaseUnregistersTheWindowsNotificationsWhileCreationsKeepTheObserver() {
+        // A birth subscription keeps the pid's observer alive past its
+        // last record. The released window's three notifications must not
+        // stay registered on it: the observer would retain every closed
+        // window's AXUIElement for the process lifetime.
+        let driver = FakeAXObserverDriver()
+        let gateway = makeGateway(observerDriver: driver)
+        let element = AXUIElementCreateApplication(100)
+        let token = UInt(CFHash(element))
+        let handle = gateway.registerTestWindow(
+            pid: 100, token: token, frames: FakeWindowFrames(frame: nil),
+            element: element)
+        gateway.observe(handle, onChange: {}, onDestroyed: {})
+        gateway.observeWindowCreations { _, _ in }
+
+        gateway.release(handle)
+
+        let removals = driver.observers.first?.removedNotifications ?? []
+        XCTAssertEqual(removals.count, 3, "the released element is unregistered")
+        XCTAssertEqual(
+            Set(removals.map(\.token)), [token],
+            "every removal names the element the window was observed on")
+        XCTAssertTrue(
+            driver.removedRunLoopSources.isEmpty,
+            "the creation subscription keeps the shared observer alive")
     }
 
     func testReleaseForgetsTheObservationKeySoTheWindowCanRegisterAgain() {

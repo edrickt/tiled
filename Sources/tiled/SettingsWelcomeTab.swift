@@ -286,23 +286,27 @@ final class WelcomeTab: NSObject {
     /// Re-probes trust for an already-built Welcome view; the shell's
     /// permission poll calls this when trust may have flipped while the
     /// window sits open. A flip is announced, not a silent layout jump,
-    /// matching the General and Shortcuts tabs' rows.
-    func refreshPermissionState() {
+    /// matching the General and Shortcuts tabs' rows. `announce: false`
+    /// still updates the row and remembers the state, but speaks nothing:
+    /// the shell silences tabs that are not selected.
+    func refreshPermissionState(announce: Bool = true) {
         let trusted = isTrustedProvider?() ?? true
         permissionRow?.isHidden = trusted
         if let previous = lastKnownTrusted, previous != trusted {
             let sentence = trusted
                 ? "Accessibility permission granted; tiled can see and move windows now."
                 : "Tiled can't see and move windows: Accessibility permission is off."
-            onAnnouncement?(sentence)
-            if let row = permissionRow {
-                NSAccessibility.post(
-                    element: row,
-                    notification: .announcementRequested,
-                    userInfo: [
-                        .announcement: sentence,
-                        .priority: NSAccessibilityPriorityLevel.high.rawValue,
-                    ])
+            if announce {
+                onAnnouncement?(sentence)
+                if let row = permissionRow {
+                    NSAccessibility.post(
+                        element: row,
+                        notification: .announcementRequested,
+                        userInfo: [
+                            .announcement: sentence,
+                            .priority: NSAccessibilityPriorityLevel.high.rawValue,
+                        ])
+                }
             }
         }
         lastKnownTrusted = trusted

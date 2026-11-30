@@ -47,7 +47,8 @@ final class SettingsShortcutsRebuildTests: XCTestCase {
         let defaults = temporaryDefaults()
         let controller = SettingsWindowController(
             settings: AppSettings(defaults: defaults),
-            hotkeyStore: HotkeyStore(defaults: defaults))
+            hotkeyStore: HotkeyStore(defaults: defaults),
+            defaults: defaults)
         defer { controller.close() }
         // Capture the size the tab built for *before* the shell installs
         // the view: AppKit then resizes the installed view to the tab's
@@ -65,10 +66,26 @@ final class SettingsShortcutsRebuildTests: XCTestCase {
         let tabs = try XCTUnwrap(tabView(in: content))
         let view = try XCTUnwrap(tabs.selectedTabViewItem?.view)
         let header = try XCTUnwrap(findButton(identifier: "appActions", in: view))
+        XCTAssertEqual(
+            header.accessibilityValue() as? String, "expanded",
+            "precondition: App Actions starts expanded")
         header.performClick(nil)
 
         XCTAssertEqual(
             try XCTUnwrap(rebuiltSize), resized,
             "the rebuilt Shortcuts content must use the live window size, not the build-time one")
+        // The shell must forward its defaults suite, or this collapse
+        // lands in the xctest host's standard domain and the test's next
+        // run starts from whatever the last one left behind.
+        XCTAssertEqual(
+            try XCTUnwrap(defaults.stringArray(forKey: "collapsedShortcutSections")),
+            ["appActions"],
+            "the collapse persisted into the caller's suite")
+        let rebuiltView = try XCTUnwrap(tabs.selectedTabViewItem?.view)
+        let rebuiltHeader = try XCTUnwrap(
+            findButton(identifier: "appActions", in: rebuiltView))
+        XCTAssertEqual(
+            rebuiltHeader.accessibilityValue() as? String, "collapsed",
+            "the rebuilt header shows the collapsed state the click created")
     }
 }

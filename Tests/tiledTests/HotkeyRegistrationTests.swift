@@ -78,6 +78,35 @@ final class HotkeyRegistrationTests: XCTestCase {
         }
     }
 
+    /// A 1.5.3 store can hold ⌘Q: it was captured before reserved combos
+    /// were refused. The load-time guard substitutes the factory default,
+    /// so the service registers ⌥⇧U and never asks Carbon for ⌘Q.
+    func testStoredReservedBindingIsSanitizedBeforeRegistration() {
+        let registrar = FakeHotkeyRegistrar()
+        let store = makeStore()
+        store.set(
+            HotkeyBinding(modifiers: UInt32(cmdKey), keyCode: UInt32(kVK_ANSI_Q)),
+            for: .slotKey(.topLeft))
+
+        let service = makeService(store: store, registrar: registrar)
+
+        XCTAssertEqual(registrar.requests.count, 17)
+        XCTAssertEqual(
+            registrar.requests(for: HotkeyAction.slotKey(.topLeft).hotkeyID),
+            [HotkeyRequest(
+                keyCode: UInt32(kVK_ANSI_U),
+                modifiers: UInt32(shiftKey | optionKey),
+                hotKeyID: HotkeyAction.slotKey(.topLeft).hotkeyID,
+                signature: 0x54_49_4C_44)],
+            "the reserved entry is replaced by the factory default")
+        XCTAssertFalse(
+            registrar.requests.contains {
+                $0.keyCode == UInt32(kVK_ANSI_Q) && $0.modifiers == UInt32(cmdKey)
+            },
+            "Carbon is never asked for the reserved combo")
+        XCTAssertTrue(service.failedActions.isEmpty)
+    }
+
     /// Every action can be disabled; none may reach the registrar, and
     /// none is a failure.
     func testEveryDisabledActionIsSkipped() {

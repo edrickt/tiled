@@ -643,8 +643,12 @@ final class DragTracker {
         guard Self.framesClose(arm.gesture, frame, tolerance: Self.settleOverrideTolerance)
         else {
             // A match followed by a different frame is a departing animation,
-            // not a stuck session: start the count over.
+            // not a stuck session: start the count over. The last-sighted
+            // frame must clear with the count, or a later session reverting
+            // to the same gesture frame is suppressed as a duplicate and the
+            // new run can never reach two sightings.
             arm.sightings = 0
+            arm.lastSighted = nil
             settleOverrides[id] = arm
             return false
         }

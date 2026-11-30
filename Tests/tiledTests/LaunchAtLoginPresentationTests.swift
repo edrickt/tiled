@@ -6,7 +6,9 @@ import XCTest
 /// The Launch at Login row reads the live `SMAppService` status. A login
 /// item the user must approve in Login Items is neither off nor enabled,
 /// and calling register() again throws instead of approving it, so the
-/// presentation keeps it checked and points at the approval step.
+/// presentation keeps it checked and points at the approval step. The
+/// click decision still allows unregistering that item: turning it off
+/// must never be blocked by the pending approval.
 final class LaunchAtLoginPresentationTests: XCTestCase {
     func testStatusMappingKeepsRequiresApprovalCheckedWithItsOwnSentence() {
         XCTAssertEqual(
@@ -31,5 +33,32 @@ final class LaunchAtLoginPresentationTests: XCTestCase {
         XCTAssertNil(LaunchAtLoginPresentation.enabled.approvalExplanation)
         XCTAssertNil(LaunchAtLoginPresentation.off.approvalExplanation)
         XCTAssertFalse(LaunchAtLoginPresentation.off.isChecked)
+    }
+
+    func testDisablingAnItemAwaitingApprovalUnregistersInsteadOfBlocking() {
+        // The item is registered and only waiting for the user's allow in
+        // Login Items. Turning the checkbox off must withdraw it; only
+        // the enable direction would call register() and throw.
+        XCTAssertEqual(
+            LaunchAtLoginAction.make(
+                presentation: .awaitingApproval, enable: false),
+            .unregister)
+        XCTAssertEqual(
+            LaunchAtLoginAction.make(
+                presentation: .awaitingApproval, enable: true),
+            .blockedByApproval)
+    }
+
+    func testOrdinaryEnableAndDisableDirections() {
+        XCTAssertEqual(
+            LaunchAtLoginAction.make(presentation: .off, enable: true),
+            .register)
+        XCTAssertEqual(
+            LaunchAtLoginAction.make(presentation: .enabled, enable: false),
+            .unregister)
+        XCTAssertEqual(
+            LaunchAtLoginAction.make(presentation: .off, enable: false),
+            .unregister,
+            "a stale off presentation still only withdraws what the click says")
     }
 }

@@ -106,10 +106,13 @@ final class TilingController {
         scheduleReleaseDecision: scheduleReleaseDecision,
         log: { [weak self] in self?.dbg($0) })
 
-    /// Display set provider. Production returns one entry per NSScreen;
-    /// tests inject synthetic multi-monitor setups. Called on every tiling
-    /// action (never cached between them), so replugs and rearranges take
-    /// effect without an observer.
+    /// Display set provider. Production is the memoized ScreenInventory;
+    /// tests inject a live synthetic list. Every canvas mutation refreshes
+    /// the memo through the directory before reading it (a Dock or
+    /// menu-bar change may post no notification), so an action always
+    /// sizes against current geometry. Called on every tiling action
+    /// (never cached between them), so replugs and rearranges take effect
+    /// without an observer.
     private let screens: ScreenProvider
     /// The one owner of display + Space identity: the canvas table, stale
     /// marks, last focus, visibility, and the withheld-Space fallback.
@@ -118,7 +121,8 @@ final class TilingController {
         activeSpace: { [weak self] in self?.gateway.activeSpace(on: $0) },
         focusedWindow: { [weak self] in self?.gateway.focusedWindow() },
         frameOf: { [weak self] in self?.gateway.frame(of: $0) },
-        preTileFrameOf: { [weak self] in self?.preTileFrame(of: $0) })
+        preTileFrameOf: { [weak self] in self?.preTileFrame(of: $0) },
+        refreshScreens: { [weak self] in self?.screenInventory?.invalidate() })
     /// The controller-owned identity register: the id each handle wears,
     /// the allocator, the death clock, and pending convergence checks.
     /// Ownership is read through the directory, so the canvas records
@@ -504,23 +508,31 @@ final class TilingController {
         guard let canvas = directory.owner(of: id),
             let rowSlot = directory.storedCanvas(for: canvas)?.state.slot(of: id)
         else {
-            return tileHereNoLongerTiledReceipt()
+            return tileHereNoLongerTiledReceipt(on: focusedTilingSpace)
         }
         // No focused window keeps the standard no-focused answer, exactly
         // as the slot key would answer it.
         guard let target = focusedTarget() else {
             return handle(slotKey: rowSlot.key)
         }
+        // `focusedTarget` resolves the requester's canvas, and that heal
+        // can re-key a withheld fallback onto the Space the display now
+        // names. The row's captured key may be gone while its window is
+        // still tiled on the re-keyed canvas, so ownership is re-resolved
+        // before the slot is read.
+        guard let rowCanvas = directory.owner(of: id) else {
+            return tileHereNoLongerTiledReceipt(on: focusedTilingSpace)
+        }
         // `focusedTarget` pruned: the row's window may have just been
         // released, and a row whose premise is gone answers instead of
         // tiling into a slot nobody owns.
-        guard let slot = directory.storedCanvas(for: canvas)?.state.slot(of: id) else {
-            return tileHereNoLongerTiledReceipt()
+        guard let slot = directory.storedCanvas(for: rowCanvas)?.state.slot(of: id) else {
+            return tileHereNoLongerTiledReceipt(on: rowCanvas)
         }
-        guard target.key == canvas else {
+        guard target.key == rowCanvas else {
             let sentence = MenuText.tileHereOnAnotherCanvasAnnouncement()
             return ActionReceipt(
-                canvas: canvas, performed: false,
+                canvas: rowCanvas, performed: false,
                 notice: sentence, announcement: sentence)
         }
         // The target is already resolved and the row's slot is the one its
@@ -528,14 +540,20 @@ final class TilingController {
         // resolve (which would sweep liveness for every tiled record
         // again, right after the first sweep).
         let id = target.liveID ?? register.claim(target.handle, on: target.key)
-        return place(slot: slot, requester: target.handle, id: id, on: target.key)
+        return place(slot: slot, requester: target.handle, id: id, on: rowCanvas)
     }
 
     /// The row answered because the window it names is no longer tiled.
-    private func tileHereNoLongerTiledReceipt() -> ActionReceipt {
+    /// The sentence is written to the answering canvas, exactly as a slot
+    /// request writes its receipt: `NoticePresentation.overlay` reads the
+    /// canvas notice for a same-canvas receipt, so a receipt alone would
+    /// leave the menu silent. Never establishes a canvas just to carry the
+    /// sentence.
+    private func tileHereNoLongerTiledReceipt(on space: TilingSpaceKey) -> ActionReceipt {
         let sentence = MenuText.tileHereNoLongerTiledAnnouncement()
+        directory.modifyCanvas(space) { $0.notice = sentence }
         return ActionReceipt(
-            canvas: focusedTilingSpace, performed: false,
+            canvas: space, performed: false,
             notice: sentence, announcement: sentence)
     }
 
@@ -831,9 +849,74 @@ final class TilingController {
         if !outcome.verify.isEmpty {
             scheduleVerification(of: outcome.verify, on: key)
         }
+        // Scheduled after the placement checks: a re-housed window that
+        // grew is in both lists, and the growth check must be the one the
+        // register keeps (a newer schedule supersedes the older).
+        for growth in outcome.verifyGrowth {
+            scheduleGrowthVerification(growth, on: key)
+        }
         for restore in outcome.verifyRestores {
             scheduleRestoreVerification(restore, on: key)
         }
+    }
+
+    /// Late check for one reflow survivor's growth: the window is still
+    /// tiled on screen, so a silent ignore cannot use the placement
+    /// rollback (which discards the record and slot). The occupancy goes
+    /// back to the slot the window visibly holds, with no frame write;
+    /// the tracker forgets the expectation and measures the next drag
+    /// from that slot.
+    private func scheduleGrowthVerification(
+        _ growth: TilingSpace.GrowthVerification, on space: TilingSpaceKey
+    ) {
+        register.scheduleVerification(of: growth.window) { [weak self] in
+            self?.verifyGrowth(growth, on: space)
+        }
+    }
+
+    /// Fires one growth's late check. Only a write that drew total echo
+    /// silence and still holds `to` is judged: a newer placement moved the
+    /// window on purpose, and a frame read that failed is a can't-judge.
+    private func verifyGrowth(
+        _ growth: TilingSpace.GrowthVerification, on space: TilingSpaceKey
+    ) {
+        guard let owner = directory.owner(of: growth.window),
+            directory.storedCanvas(for: owner)?.state.slot(of: growth.window) == growth.to,
+            tracker.convergence(for: growth.window) == .ignored
+        else { return }
+        let name = appName(for: growth.window) ?? "That window"
+        var hadError = false
+        var baseline: CGRect?
+        directory.withCanvas(owner) { canvas in
+            hadError = canvas.error != nil
+            // The window is still where `from` left it, but the app may
+            // have rounded that write. Measure the next drag from the
+            // frame the app actually reports, never the target it ignored.
+            if let handle = canvas.record(of: growth.window)?.handle {
+                baseline = gateway.frame(of: handle)
+            }
+            if baseline == nil {
+                baseline = canvas.grid.rect(for: growth.from, in: canvas.visibleFrame)
+            }
+            canvas.rollbackGrowth(growth)
+        }
+        tracker.cancelExpected(growth.window)
+        if let baseline { tracker.seedBaseline(growth.window, baseline) }
+        let announcement = MenuText.growthIgnoredAnnouncement(windowName: name)
+        // A later error (e.g. a newer refusal) wins over this late one on
+        // the canvas. The receipt still speaks this window's story: an
+        // existing error belongs to another action, and borrowing it would
+        // print that sentence twice while the ignore went unnamed.
+        if !hadError {
+            directory.withCanvas(owner) { $0.error = announcement }
+        }
+        // Refresh first, exactly as the placement's late check does: the
+        // receipt must not be superseded by the change it causes.
+        onChange?()
+        onLateReceipt?(ActionReceipt(
+            canvas: owner, performed: false,
+            notice: announcement, announcement: announcement))
+        dbg("verify growth FAILED win\(growth.window): silent ignore, rolled back")
     }
 
     /// Late check for one restore write: the window has already left the
@@ -858,22 +941,46 @@ final class TilingController {
     private func verifyRestore(
         _ restore: TilingSpace.RestoreVerification, on space: TilingSpaceKey
     ) {
-        // The window is managed again (re-tiled within the check's delay):
-        // it sits on a tile by design, so the restore's question is moot.
-        guard register.liveID(for: restore.handle) == nil,
-            let live = gateway.frame(of: restore.handle)
-        else { return }
+        // A window tiled again within the check's delay sits on a tile by
+        // design, so the restore's question is moot. A merely managed
+        // window is not enough: untile-all re-observes every restored
+        // handle for its undo chapter, and those floating records must
+        // not silence the check that exists to catch a window still
+        // sitting in the tile it no longer owns.
+        if let liveID = register.liveID(for: restore.handle),
+            let owner = directory.owner(of: liveID),
+            directory.storedCanvas(for: owner)?.state.slot(of: liveID) != nil
+        {
+            return
+        }
+        guard let live = gateway.frame(of: restore.handle) else { return }
         let tolerance = DragTracker.echoTolerance
         guard DragTracker.framesClose(live, restore.from, tolerance: tolerance),
             !DragTracker.framesClose(live, restore.target, tolerance: tolerance)
         else { return }
-        // A canvas the prune retired owes the user nothing: modify only
-        // an existing one, never establish a stale key just to carry a
-        // sentence about a window that is no longer managed.
-        directory.modifyCanvas(space) { canvas in
-            // A later error wins, exactly as the placement's late check.
-            if canvas.error == nil {
-                canvas.error = MenuText.restoreFailureMessage([restore.name])
+        // A canvas the prune retired owes the user nothing: modify only an
+        // existing one, never establish a stale key just to carry a
+        // sentence about a window that is no longer managed. The key was
+        // captured when the check was scheduled, and a heal may have
+        // re-keyed the withheld fallback since: follow a withheld key to
+        // the Space its display now names, but only when that canvas
+        // exists too.
+        let failureCanvas: TilingSpaceKey?
+        if directory.storedCanvas(for: space) != nil {
+            failureCanvas = space
+        } else if space.space == nil {
+            let translated = directory.key(for: space.screen)
+            failureCanvas = directory.storedCanvas(for: translated) != nil
+                ? translated : nil
+        } else {
+            failureCanvas = nil
+        }
+        if let failureCanvas {
+            directory.modifyCanvas(failureCanvas) { canvas in
+                // A later error wins, exactly as the placement's late check.
+                if canvas.error == nil {
+                    canvas.error = MenuText.restoreFailureMessage([restore.name])
+                }
             }
         }
         dbg("verify restore FAILED: silent ignore, left in its old tile")

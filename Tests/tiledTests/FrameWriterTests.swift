@@ -277,4 +277,28 @@ final class FrameWriterTests: XCTestCase {
         XCTAssertEqual(gateway.writes.count, 1)
         XCTAssertEqual(gateway.frame(of: handle), target)
     }
+
+    func testARoundedStraddlingTargetIsNeverRepinnedIntoTheBounds() {
+        // The same legitimate straddle, but the app rounds the size it
+        // applied. A size delta alone is the clamp signature; the target
+        // itself, however, already sits outside the bounds, so it was the
+        // user's placement and the repair must not move it. Only a target
+        // the canvas derived from these bounds is repinnable.
+        let handle = gateway.addWindow(frame: CGRect(x: 100, y: 0, width: 300, height: 300))
+        let target = CGRect(x: 1500, y: 0, width: 300, height: 300)
+        let rounded = CGRect(x: 1500, y: 0, width: 310, height: 300)
+        gateway.writtenFrame = { _, _ in rounded }
+
+        let result = makeWriter().write(
+            7, handle: handle, to: target, bounds: Self.bounds,
+            on: canvas, check: .rollback)
+
+        XCTAssertEqual(result, .written)
+        XCTAssertEqual(
+            gateway.writes.count, 1,
+            "the straddling target was already outside the bounds: no repair write")
+        XCTAssertEqual(
+            gateway.frame(of: handle), rounded,
+            "the app's rounded answer to the user's placement stands unchanged")
+    }
 }

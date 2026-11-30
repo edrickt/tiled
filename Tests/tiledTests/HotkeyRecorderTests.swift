@@ -53,28 +53,125 @@ final class HotkeyRecorderTests: XCTestCase {
 
     // MARK: System-reserved combos (TS-03)
 
-    /// The recorder must never turn a macOS combo into a global Tiled
-    /// binding: while armed, ⌘Q has to keep quitting and ⌘Tab has to keep
-    /// switching apps instead of being swallowed and captured.
+    /// Every reserved combo is passed through, including the app shell's
+    /// own ⌘, (Settings) and ⌘H (Hide Tiled) menu equivalents. Printable
+    /// keys carry the character the key prints; Tab, Escape, and the
+    /// arrows have no printable identity and resolve by keycode.
     func testSystemStandardCombosAreReserved() {
-        let combos: [(UInt16, NSEvent.ModifierFlags, String)] = [
-            (UInt16(kVK_ANSI_Q), [.command], "⌘Q"),
-            (UInt16(kVK_ANSI_Q), [.command, .shift], "⇧⌘Q"),
-            (UInt16(kVK_ANSI_Q), [.command, .control], "⌃⌘Q"),
-            (UInt16(kVK_ANSI_W), [.command], "⌘W"),
-            (UInt16(kVK_Space), [.command], "⌘Space"),
-            (UInt16(kVK_Tab), [.command], "⌘Tab"),
-            (UInt16(kVK_Tab), [.command, .shift], "⇧⌘Tab"),
-            (UInt16(kVK_UpArrow), [.control], "⌃↑"),
-            (UInt16(kVK_Escape), [.command, .option], "⌥⌘⎋"),
-            (UInt16(kVK_ANSI_Grave), [.command], "⌘`"),
+        let combos: [(keyCode: UInt16, modifiers: NSEvent.ModifierFlags,
+                      characters: String, name: String)] = [
+            (UInt16(kVK_ANSI_Q), [.command], "q", "⌘Q"),
+            (UInt16(kVK_ANSI_W), [.command], "w", "⌘W"),
+            (UInt16(kVK_ANSI_Q), [.command, .shift], "q", "⇧⌘Q"),
+            (UInt16(kVK_ANSI_Q), [.command, .control], "q", "⌃⌘Q"),
+            (UInt16(kVK_ANSI_Q), [.command, .option, .shift], "q", "⌥⇧⌘Q"),
+            (UInt16(kVK_Space), [.command], " ", "⌘Space"),
+            (UInt16(kVK_Tab), [.command], "", "⌘Tab"),
+            (UInt16(kVK_Tab), [.command, .shift], "", "⇧⌘Tab"),
+            (UInt16(kVK_UpArrow), [.control], "", "⌃↑"),
+            (UInt16(kVK_Escape), [.command, .option], "", "⌥⌘⎋"),
+            (UInt16(kVK_ANSI_Grave), [.command], "`", "⌘`"),
+            (UInt16(kVK_ANSI_Grave), [.command, .shift], "~", "⇧⌘`"),
+            (UInt16(kVK_ANSI_Grave), [.command, .shift], "`", "⇧⌘` (unshifted spelling)"),
+            (UInt16(kVK_ANSI_Comma), [.command], ",", "⌘,"),
+            (UInt16(kVK_ANSI_H), [.command], "h", "⌘H"),
         ]
-        for (keyCode, modifiers, name) in combos {
+        for (keyCode, modifiers, characters, name) in combos {
             XCTAssertTrue(
                 HotkeyRecorder.isSystemReserved(
-                    keyDown(keyCode: keyCode, modifiers: modifiers)),
-                "\(name) belongs to macOS")
+                    keyDown(
+                        keyCode: keyCode, modifiers: modifiers,
+                        characters: characters)),
+                "\(name) belongs to macOS or the app shell")
         }
+    }
+
+    /// Reserved detection follows the character the key prints, not its
+    /// ANSI keycode. On AZERTY the key labelled Q is `kVK_ANSI_A` and the
+    /// key labelled A is `kVK_ANSI_Q`; a keycode comparison would capture
+    /// ⌘A there and let ⌘Q through.
+    func testReservedDetectionFollowsThePrintedCharacterNotTheKeyCode() {
+        XCTAssertTrue(
+            HotkeyRecorder.isSystemReserved(
+                keyDown(
+                    keyCode: UInt16(kVK_ANSI_A), modifiers: [.command],
+                    characters: "q")),
+            "the AZERTY key that prints q is ⌘Q and must pass through")
+        XCTAssertFalse(
+            HotkeyRecorder.isSystemReserved(
+                keyDown(
+                    keyCode: UInt16(kVK_ANSI_Q), modifiers: [.command],
+                    characters: "a")),
+            "the AZERTY key that prints a is ⌘A and stays bindable")
+        XCTAssertFalse(
+            HotkeyRecorder.isSystemReserved(
+                keyDown(
+                    keyCode: UInt16(kVK_ANSI_Comma), modifiers: [.command],
+                    characters: "m")),
+            "a printable key never falls back to its ANSI keycode")
+    }
+
+    /// Real Tab events carry "\t" as their characters; a control character
+    /// has no printable identity, so ⌘Tab still resolves by keycode and
+    /// passes through.
+    func testControlCharactersKeepTheKeycodePath() {
+        let tab = keyDown(
+            keyCode: UInt16(kVK_Tab), modifiers: [.command], characters: "\t")
+        XCTAssertNil(
+            HotkeyRecorder.printableASCIICharacter(in: tab),
+            "\t is not a printable character")
+        XCTAssertTrue(
+            HotkeyRecorder.isSystemReserved(tab),
+            "⌘Tab must never be captured just because Tab has characters")
+    }
+
+    /// Auto-repeat of a reserved combo is still reserved: the router must
+    /// return it rather than swallow it as a non-decisive key, so a held
+    /// ⌘` keeps cycling windows. `outcome` still rejects the repeat.
+    func testReservedAutoRepeatIsStillReserved() {
+        let repeated = keyDown(
+            keyCode: UInt16(kVK_ANSI_Grave), modifiers: [.command],
+            characters: "`", isARepeat: true)
+        XCTAssertTrue(
+            HotkeyRecorder.isSystemReserved(repeated),
+            "a held reserved combo keeps acting while the recorder is armed")
+        XCTAssertNil(
+            HotkeyRecorder.outcome(for: repeated),
+            "the repeat is never a capture")
+    }
+
+    /// The character table is the layout-aware half of the reservation:
+    /// every entry is reserved under exactly its modifier set, and the
+    /// lookup folds case because `charactersIgnoringModifiers` keeps Shift.
+    func testEveryCharacterReservationMatchesItsExactModifierSet() {
+        XCTAssertFalse(HotkeyBinding.systemReservedCharacterCombos.isEmpty)
+        for (modifiers, character) in HotkeyBinding.systemReservedCharacterCombos {
+            XCTAssertTrue(
+                HotkeyBinding.isSystemReserved(
+                    character: character, modifiers: modifiers),
+                "\(character) with modifiers \(modifiers) is reserved")
+            XCTAssertFalse(
+                HotkeyBinding.isSystemReserved(character: character, modifiers: 0),
+                "\(character) alone is not reserved")
+        }
+        XCTAssertTrue(
+            HotkeyBinding.isSystemReserved(
+                character: "Q", modifiers: UInt32(cmdKey)),
+            "a shifted letter folds to its reserved lowercase character")
+    }
+
+    func testPrintableASCIICharacterFoldsCaseAndRejectsControlCharacters() {
+        XCTAssertEqual(
+            HotkeyRecorder.printableASCIICharacter(
+                in: keyDown(keyCode: UInt16(kVK_ANSI_Q), characters: "Q")),
+            "q")
+        XCTAssertEqual(
+            HotkeyRecorder.printableASCIICharacter(
+                in: keyDown(keyCode: UInt16(kVK_Space), characters: " ")),
+            " ")
+        XCTAssertNil(
+            HotkeyRecorder.printableASCIICharacter(
+                in: keyDown(keyCode: UInt16(kVK_Escape), characters: "\u{1b}")))
     }
 
     func testATilingComboIsNotReserved() {
@@ -84,7 +181,9 @@ final class HotkeyRecorderTests: XCTestCase {
             "the default slot combo stays bindable")
         XCTAssertFalse(
             HotkeyRecorder.isSystemReserved(
-                keyDown(keyCode: UInt16(kVK_ANSI_Q), modifiers: [.option, .shift])),
+                keyDown(
+                    keyCode: UInt16(kVK_ANSI_Q), modifiers: [.option, .shift],
+                    characters: "q")),
             "only the exact system combos are reserved, not their key")
     }
 

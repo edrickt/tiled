@@ -70,11 +70,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             forName: NSWorkspace.didActivateApplicationNotification,
             object: nil, queue: .main
         ) { [weak self] _ in
+            guard let self else { return }
             // Activation is the boundary where Accessibility may have
             // changed (the user granted or revoked it elsewhere), so the
             // presenter's cached answer must not survive it.
-            self?.menuBar.trustMayHaveChanged()
-            self?.menuBar.refresh()
+            self.menuBar.trustMayHaveChanged()
+            // Dismissing the explainer stops the poll that would otherwise
+            // start tiling on the grant. Activation is where the user
+            // returns after granting, so the same start runs here; the
+            // start guard keeps a poll and this observer from both
+            // starting the app.
+            if AppStartAfterActivation.shouldStart(
+                isTrusted: self.gateway.isTrusted,
+                hotkeysStarted: self.hotkeys != nil)
+            {
+                self.start(afterPermissionWait: true)
+            }
+            self.menuBar.refresh()
         }
         if !settings.hideMenuBarIcon {
             menuBar.showIcon()
@@ -184,6 +196,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func start(afterPermissionWait: Bool = false) {
+        // The permission poll and the activation observer can both observe
+        // the same grant; only the first pass may build the hotkey service,
+        // subscribe the AX observers, or replay the start completion.
+        guard hotkeys == nil else { return }
         stopPermissionPoll()
         // Trust arrived (or was already there): the explainer's job is
         // done and it must not linger over the working app.
@@ -513,5 +529,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         {
             NSWorkspace.shared.open(url)
         }
+    }
+}
+
+/// The activation observer's start decision. A trusted app whose hotkey
+/// service has not started is the grant-after-dismissal path: the
+/// explainer's close stopped the poll, so this activation must start
+/// tiling. Once the service exists, later activations are ordinary focus
+/// changes, not another start.
+enum AppStartAfterActivation {
+    static func shouldStart(isTrusted: Bool, hotkeysStarted: Bool) -> Bool {
+        isTrusted && !hotkeysStarted
     }
 }

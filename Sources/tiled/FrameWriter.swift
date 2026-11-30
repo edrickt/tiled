@@ -185,12 +185,14 @@ struct FrameWriter {
     /// The frame to rewrite after an app clamped a write, or nil when
     /// the write needs no repair.
     ///
-    /// The clamp signature is a size the app refused: a frame it applied
-    /// as requested is left alone, so a target that legitimately runs
-    /// past the bounds (a pre-tile restore straddling displays) keeps
-    /// the placement the user gave it. A clamped frame is pulled back by
-    /// the edge that escaped, so the bounds edge its target hugged stays
-    /// held and the window stops at its floor size in place.
+    /// The clamp signature is a size the app refused *for a target that
+    /// sits inside the canvas's bounds*. The containment guard is what
+    /// keeps a legitimate out-of-bounds placement safe: a pre-tile
+    /// restore straddling displays already escapes the bounds on its own,
+    /// so a rounded size is the app's answer to the user's geometry, not
+    /// a clamp to repair. Within the bounds, a clamped frame is pulled
+    /// back by the edge that escaped, so the bounds edge its target
+    /// hugged stays held and the window stops at its floor size in place.
     static func repinnedInsideBounds(
         applied: CGRect, target: CGRect, bounds: CGRect
     ) -> CGRect? {
@@ -198,6 +200,10 @@ struct FrameWriter {
         guard abs(applied.width - target.width) > tolerance
             || abs(applied.height - target.height) > tolerance
         else { return nil }
+        // Only a target the canvas derived from these bounds may be
+        // repaired; a target already outside them is a deliberate
+        // placement the repair must never yank inside.
+        guard bounds.contains(target) else { return nil }
         func shift(
             appliedMin: CGFloat, appliedMax: CGFloat,
             boundsMin: CGFloat, boundsMax: CGFloat

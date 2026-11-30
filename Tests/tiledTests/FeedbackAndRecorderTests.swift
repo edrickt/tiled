@@ -59,13 +59,14 @@ final class RecorderButtonAccessibilityTests: XCTestCase {
 /// reverting the label, and firing onSilentCancel).
 final class RecorderButtonRoutingTests: XCTestCase {
     private func keyDown(
-        keyCode: UInt16, modifiers: NSEvent.ModifierFlags = []
+        keyCode: UInt16, modifiers: NSEvent.ModifierFlags = [],
+        characters: String = "", isARepeat: Bool = false
     ) -> NSEvent {
         NSEvent.keyEvent(
             with: .keyDown, location: .zero, modifierFlags: modifiers,
             timestamp: 0, windowNumber: 0, context: nil,
-            characters: "", charactersIgnoringModifiers: "",
-            isARepeat: false, keyCode: keyCode)!
+            characters: characters, charactersIgnoringModifiers: characters,
+            isARepeat: isARepeat, keyCode: keyCode)!
     }
 
     func testDecisiveKeyFiresCompletionExactlyOnceAndDisarms() {
@@ -110,6 +111,28 @@ final class RecorderButtonRoutingTests: XCTestCase {
         XCTAssertTrue(button.isRecording, "the recorder stays armed")
         XCTAssertEqual(button.accessibilityValue() as? String, "recording")
         XCTAssertEqual(button.title, "Press shortcut…")
+    }
+
+    /// Holding a reserved combo must keep acting while the recorder is
+    /// armed: every ⌘` repeat passes through, so a held shortcut keeps
+    /// cycling windows. A repeat is never a capture and never disarms.
+    func testReservedAutoRepeatPassesThroughWhileArmed() {
+        let button = RecorderButton(action: .slotKey(.topLeft))
+        let stored = HotkeyBinding(
+            modifiers: UInt32(optionKey | shiftKey), keyCode: UInt32(kVK_ANSI_U))
+        button.showBinding(stored)
+        var outcomes: [HotkeyRecorder.Outcome] = []
+        button.beginRecording { outcomes.append($0) }
+
+        let passed = button.routeRecordedEvent(
+            keyDown(
+                keyCode: UInt16(kVK_ANSI_Grave), modifiers: [.command],
+                characters: "`", isARepeat: true))
+
+        XCTAssertNotNil(passed, "every repeat of a reserved combo keeps acting")
+        XCTAssertTrue(outcomes.isEmpty, "a repeat is never a decision")
+        XCTAssertTrue(button.isRecording, "the recorder stays armed")
+        XCTAssertEqual(button.accessibilityValue() as? String, "recording")
     }
 
     func testNonDecisiveKeyIsSwallowedAndStaysArmed() {

@@ -314,13 +314,13 @@
  [
   "TilingController.swift",
   "destroyed notification ignored (slots linger until the prune tick)",
-  "        guard let id = register.liveID(for: handle) else { return }\n        guard gateway.liveness(of: handle) == .dead else {",
-  "        guard let id = register.liveID(for: handle) else { return }\n        guard false, gateway.liveness(of: handle) == .dead else {"
+  "        guard let id = register.liveID(for: handle) else { return }\n        guard gateway.liveness(of: handle) == .dead else {\n            dbg(\"destroyed win\\(id): still live by the death standard; prune cadence decides\")\n            return\n",
+  "        guard let id = register.liveID(for: handle) else { return }\n        guard false, gateway.liveness(of: handle) == .dead else {\n            dbg(\"destroyed win\\(id): still live by the death standard; prune cadence decides\")\n            return\n"
  ],
  [
   "FrameWriter.swift",
   "no-op write pushed anyway (expectation never converges)",
-  "        if let live = liveBefore,\n            DragTracker.framesClose(live, target, tolerance: DragTracker.noOpWriteTolerance)\n        {\n            // The window already holds this target, so no write or echo\n            // will follow; any expectation an earlier write to a\n            // different target left armed now judges a frame the window\n            // left on purpose, and the late check would discard a\n            // correctly laid-out window. The skip supersedes it.\n            cancelExpected(id)\n            seedBaseline(id, target)\n            log(\"write win\\(id) no-op skip target=\\(target)\")\n            return .skippedNoOp\n        }\n",
+  "        if let live = liveBefore,\n            DragTracker.framesClose(live, target, tolerance: DragTracker.noOpWriteTolerance)\n        {\n            // The window already holds this target, so no write or echo\n            // will follow; any expectation an earlier write to a\n            // different target left armed now judges a frame the window\n            // left on purpose, and the late check would discard a\n            // correctly laid-out window. The skip supersedes it.\n            cancelExpected(id)\n            seedBaseline(id, target)\n            log(\"write win\\(id) no-op skip target=\\(target)\")\n            return (.skippedNoOp, nil)\n        }\n",
   ""
  ],
  [
@@ -332,14 +332,14 @@
  [
   "FrameWriter.swift",
   "rollback check inverted (silent ignores never verified)",
-  "        if case .rollback = check { scheduleCheck(id, space) }",
-  "        if case .none = check { scheduleCheck(id, space) }"
+  "        if case .rollback = check { scheduleCheck(id, space) }\n        log(\"write win\\(id) target=\\(target)\")\n        return (.written, applied)\n",
+  "        if case .none = check { scheduleCheck(id, space) }\n        log(\"write win\\(id) target=\\(target)\")\n        return (.written, applied)\n"
  ],
  [
   "FrameWriter.swift",
   "refusal reported as success (no write result reaches callers)",
-  "        guard gateway.setFrame(handle, to: target) else {\n            // The expectation armed above must not outlive a refusal: a\n            // pending convergence check would see the silent target and\n            // roll back a window that never moved there. Reset the diff\n            // baseline to the frame the gateway still reports, so an\n            // immediate short drag is measured against reality.\n            cancelExpected(id)\n            seedBaseline(id, gateway.frame(of: handle) ?? liveBefore ?? target)\n            log(\"write win\\(id) refused target=\\(target)\")\n            return .refused\n        }",
-  "        _ = gateway.setFrame(handle, to: target)"
+  "        guard gateway.setFrame(handle, to: target) else {\n            // The expectation armed above must not outlive a refusal: a\n            // pending convergence check would see the silent target and\n            // roll back a window that never moved there. Reset the diff\n            // baseline to the frame the gateway still reports, so an\n            // immediate short drag is measured against reality.\n            cancelExpected(id)\n            seedBaseline(id, gateway.frame(of: handle) ?? liveBefore ?? target)\n            log(\"write win\\(id) refused target=\\(target)\")\n            return (.refused, nil)\n        }\n",
+  "        _ = gateway.setFrame(handle, to: target)\n"
  ],
  [
   "FrameWriter.swift",
@@ -860,7 +860,7 @@
  [
   "AppLaunchPlan.swift",
   "hidden-icon recovery ignores first run (Settings overwrites Welcome)",
-  "            showsSettings: !firstRun && hideMenuBarIcon)",
+  "            showsSettings: hideMenuBarIcon && (!firstRun || !isTrusted))",
   "            showsSettings: hideMenuBarIcon)"
  ],
  [
@@ -932,7 +932,7 @@
  [
   "LiveWindowGateway.swift",
   "the workspace Space notification leaves the cached table fresh",
-  "    func spaceDidChange() {\n        spaceCacheStamp = nil\n        spaceChangeHandler?()",
+  "    func spaceDidChange() {\n        spaceCacheStamp = nil\n        existingSpacesStamp = nil\n        spaceChangeHandler?()",
   "    func spaceDidChange() {\n        spaceChangeHandler?()"
  ],
  [
@@ -962,8 +962,8 @@
  [
   "LiveWindowGateway.swift",
   "a destroy notification is never registered (closed windows linger)",
-  "        for name in [\n            kAXWindowResizedNotification, kAXWindowMovedNotification,\n            kAXUIElementDestroyedNotification,\n        ] {",
-  "        for name in [\n            kAXWindowResizedNotification, kAXWindowMovedNotification,\n        ] {"
+  "        for name in [\n            kAXWindowResizedNotification, kAXWindowMovedNotification,\n            kAXUIElementDestroyedNotification,\n        ] {\n            let status = observerDriver.addNotification(",
+  "        for name in [\n            kAXWindowResizedNotification, kAXWindowMovedNotification,\n        ] {\n            let status = observerDriver.addNotification("
  ],
  [
   "LiveWindowGateway.swift",
@@ -1022,8 +1022,8 @@
  [
   "FrameWriter.swift",
   "refused clamp repair reported as written (placement trusts a frame that did not land)",
-  "                seedBaseline(id, gateway.frame(of: handle) ?? applied)\n                log(\"write win\\(id) clamp repair refused target=\\(repinned)\")\n                return .refused",
-  "                seedBaseline(id, gateway.frame(of: handle) ?? applied)\n                log(\"write win\\(id) clamp repair refused target=\\(repinned)\")\n                return .written"
+  "                seedBaseline(id, gateway.frame(of: handle) ?? applied)\n                log(\"write win\\(id) clamp repair refused target=\\(repinned)\")\n                return (.refused, nil)",
+  "                seedBaseline(id, gateway.frame(of: handle) ?? applied)\n                log(\"write win\\(id) clamp repair refused target=\\(repinned)\")\n                return (.written, nil)"
  ],
  [
   "Layout.swift",
@@ -1082,8 +1082,8 @@
  [
   "TilingSpace.swift",
   "a refused requester skips restoring the group",
-  "            guard clean else {\n                let failures = restore([wid], context: context)",
-  "            guard clean else {\n                let failures: [Failure] = []"
+  "            guard clean else {\n                let batch = restore([wid], context: context)",
+  "            guard clean else {\n                let batch = RestoreBatch()"
  ],
  [
   "LiveWindowGateway.swift",

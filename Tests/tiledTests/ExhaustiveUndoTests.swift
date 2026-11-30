@@ -16,8 +16,10 @@ import XCTest
 /// - a requester with a snapshot entry returns to that slot;
 /// - a requester without an entry floats at the quarter footprint
 ///   at its pre-tile origin when the chapter names it as the requester
-///   (a fresh eviction), and is otherwise left where the request put it
-///   (a move whose only displacement is a reflow);
+///   (a fresh eviction);
+/// - a tiled mover whose reflow grew a survivor joins the chapter with
+///   its vacated slot and is named as the requester, so one undo returns
+///   the pre-event board;
 /// - a switch untiles every occupant and its chapter returns the whole
 ///   pre-switch board, previous layout included;
 /// - no other window moves.
@@ -176,7 +178,9 @@ final class ExhaustiveUndoTests: XCTestCase {
     /// Build the board the pushed chapter promises: start from the board
     /// the request produced, put every snapshot entry in its recorded
     /// slot, and untile a named requester that has no entry. A requester
-    /// left unnamed is the move-with-reflow case and stays where it is.
+    /// with an entry (including a mover whose reflow grew a survivor)
+    /// returns to that entry's slot; only a fresh eviction is left
+    /// unnamed by the snapshot and floats instead.
     private func expectedBoard(
         after: Board, chapter: TilingSpace.UndoChapter, session: Session,
         requesterIndex: Int, preTileFrame: CGRect?, grid: GridLayout,

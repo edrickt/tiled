@@ -803,13 +803,53 @@ final class TilingSpaceTests: XCTestCase {
             "the blocker never moved")
     }
 
+    /// The `.zero` sentinel is not a geometry: a readable zero frame has
+    /// to be refused exactly like an unreadable one. Accepting it would
+    /// record a pre-tile frame `restore` never writes, stranding the
+    /// window in its tile on a later untile.
+    func testAZeroFrameIsUnreadableAndRefusesTheFirstTiling() {
+        let blocker = harness.addWindow()
+        harness.apply(slot: .topLeft, requester: blocker)
+        let blockerFrame = harness.frame(of: blocker)
+        harness.gateway.clearWrites()
+        let requester = harness.addWindow(frame: .zero)
+
+        let outcome = harness.apply(slot: .topLeft, requester: requester)
+
+        XCTAssertEqual(outcome.result, .noFrame)
+        XCTAssertTrue(harness.gateway.writes.isEmpty, "nothing was written")
+        XCTAssertNil(space.state.slot(of: requester), "no occupancy was committed")
+        XCTAssertNotNil(space.records[requester], "the window stays managed, just untiled")
+        XCTAssertEqual(
+            space.state.slot(of: blocker), .topLeft,
+            "the refusal lands before anything is displaced")
+        XCTAssertEqual(harness.frame(of: blocker), blockerFrame, "the blocker never moved")
+    }
+
+    /// `execute` reached directly (a caller other than `apply`) gets the
+    /// same zero-frame refusal, and the sentence lands on the canvas
+    /// notice: `settle` overwrites whatever the caller wrote before it.
+    func testDefensiveZeroFrameRefusalStillLeavesItsSentenceOnTheCanvas() {
+        let id = harness.addWindow(frame: .zero)
+
+        let outcome = harness.run(.tile(evicting: []), requester: id, slot: .topLeft)
+
+        XCTAssertEqual(outcome.result, .noFrame)
+        XCTAssertTrue(harness.gateway.writes.isEmpty)
+        XCTAssertNil(space.state.slot(of: id))
+        XCTAssertEqual(
+            space.notice, MenuText.tileNoFrameAnnouncement(),
+            "the menu renders the canvas notice, not only the receipt")
+    }
+
     // MARK: Silent-ignore verification (TE-02)
 
     /// A reflow survivor's growth is written through the shared policy
     /// with no per-write check, and nothing else verified it: an app that
-    /// reports success and never moves left state saying "two-thirds"
-    /// while the screen stayed on a third, with no error. The settled
-    /// event now names every survivor it grew.
+    /// reports success and never moves left state saying "half" while the
+    /// screen stayed on a sixth, with no error. The settled event now
+    /// names every survivor it grew, with the slots it left and took so
+    /// the late check can put the occupancy back without a frame write.
     func testReflowSurvivorGrowthIsVerified() {
         let a = harness.addWindow()
         let b = harness.addWindow()
@@ -820,9 +860,14 @@ final class TilingSpaceTests: XCTestCase {
         let outcome = space.untile(window: b, reflowing: true, context: context())
 
         XCTAssertEqual(space.state.slot(of: a), .leftHalf, "the survivor grew")
+        XCTAssertTrue(
+            outcome.verify.isEmpty,
+            "a growth is not a placement: the placement rollback would untile it")
         XCTAssertEqual(
-            outcome.verify, [a],
-            "the survivor's growth needs a late check, exactly like a placement")
+            outcome.verifyGrowth,
+            [TilingSpace.GrowthVerification(
+                window: a, from: .topLeft, to: .leftHalf)],
+            "the survivor's growth carries the slots its late check needs")
     }
 
     /// A restore writes with no per-write check and then forgets the
@@ -999,18 +1044,41 @@ final class TilingSpaceTests: XCTestCase {
         harness.apply(slot: .sixthRight, requester: c)
 
         // b moves to the free bottom-left sixth: its vacated cells flow
-        // right, growing the right third into the right two-thirds.
+        // right, growing the right third into the right two-thirds. One
+        // undo must return the pre-event board, so the mover joins the
+        // chapter with the slot it vacated.
         harness.apply(slot: .sixthBottomLeft, requester: b)
 
         XCTAssertEqual(space.state.slot(of: b), .sixthBottomLeft)
         XCTAssertEqual(space.state.slot(of: c), .sixthsRightTwoThirds)
         XCTAssertEqual(harness.frame(of: c), harness.rect(.sixthsRightTwoThirds))
-        XCTAssertNil(
-            space.undoStack.last?.requester,
-            "the move's requester is excluded from the chapter; only the survivor moves")
+        guard let chapter = space.undoStack.last else {
+            return XCTFail("the reflow should push one chapter")
+        }
+        XCTAssertEqual(
+            chapter.requester, b,
+            "the mover names the chapter so undo can return it")
         XCTAssertTrue(
-            space.undoStack.last?.snapshot.contains { $0.slot == .sixthRight } ?? false,
-            "the survivor's move shares the requester's chapter")
+            chapter.snapshot.contains { $0.slot == .sixthRight },
+            "the survivor's move shares the mover's chapter")
+        XCTAssertTrue(
+            chapter.snapshot.contains {
+                $0.handle == harness.handle(of: b) && $0.slot == .sixthMiddle
+            },
+            "the mover's vacated slot joins the chapter")
+    }
+
+    func testMoveToAFreeSlotWithoutReflowPushesNoChapter() {
+        let a = harness.addWindow()
+        harness.apply(slot: .topLeft, requester: a)
+
+        harness.apply(slot: .bottomRight, requester: a)
+
+        XCTAssertEqual(space.state.slot(of: a), .bottomRight)
+        XCTAssertTrue(
+            space.undoStack.isEmpty,
+            "a move to a free slot with no displacement leaves no chapter")
+        XCTAssertNil(space.notice, "and nothing to narrate")
     }
 
     func testExpandedSurvivorNeverGrows() {
@@ -1125,6 +1193,35 @@ final class TilingSpaceTests: XCTestCase {
 
         XCTAssertEqual(harness.frame(of: a), CGRect(x: 10, y: 0, width: 800, height: 600))
         XCTAssertEqual(harness.frame(of: b), CGRect(x: 500, y: 0, width: 800, height: 600))
+    }
+
+    /// A deferred restore's landing write can be silently ignored too: the
+    /// app reports success while the window stays in the tile it no longer
+    /// owns. The swipe-back reconcile must read the applied frame back and
+    /// narrate the ignore, or the canvas would claim a clean return.
+    func testHiddenCanvasRestoreSilentIgnoreIsNarratedOnReturn() {
+        let original = CGRect(x: 10, y: 20, width: 300, height: 200)
+        let a = harness.addWindow(frame: original)
+        harness.apply(slot: .topLeft, requester: a)
+        harness.gateway.clearWrites()
+        let b = harness.addWindow()
+        harness.gateway.silentIgnore.insert(harness.handle(of: a)!)
+        harness.canvasVisible = false
+
+        harness.apply(slot: .topLeft, requester: b)
+        XCTAssertFalse(space.deferredRestores.isEmpty, "the restore is deferred")
+        XCTAssertNil(space.error, "a deferral is not a refusal")
+
+        harness.canvasVisible = true
+        space.reassert(.grid, context: context())
+
+        XCTAssertEqual(
+            space.error,
+            MenuText.restoreFailureMessage(["TestApp"]),
+            "the ignored landing write is narrated as the failed restore it is")
+        XCTAssertEqual(
+            harness.frame(of: a), harness.rect(.topLeft),
+            "the app never moved the window out of its old tile")
     }
 
     /// Re-tiling a window with a deferred restore before the canvas
@@ -1558,6 +1655,23 @@ final class TilingSpaceTests: XCTestCase {
             "no geometry to return to: the canvas refuses to guess")
         XCTAssertFalse(space.isExpanded(id))
         XCTAssertNil(space.error, "no app refused: there is nothing to blame")
+        XCTAssertEqual(
+            space.notice, MenuText.expandNoFrameAnnouncement(),
+            "the menu renders the canvas notice, not only the receipt")
+    }
+
+    /// The record-less refusal is the same refusal: no geometry anywhere,
+    /// so the canvas says so and clears a stale error instead of leaving
+    /// the menu describing an action that never ran.
+    func testExpandOfAnUnknownWindowNarratesTheNoFrameRefusal() {
+        space.error = "an older sentence"
+
+        let outcome = space.expandToggle(window: 999, context: context())
+
+        XCTAssertEqual(outcome.result, .expandNoFrame)
+        XCTAssertNil(space.error, "the refusal supersedes an older error")
+        XCTAssertEqual(space.notice, MenuText.expandNoFrameAnnouncement())
+        XCTAssertTrue(harness.gateway.writes.isEmpty)
     }
 
     /// A refused collapse must not lose the expansion: the window still

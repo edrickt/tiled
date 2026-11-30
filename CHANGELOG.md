@@ -6,6 +6,46 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- Reserved shortcuts are enforced when bindings load, not only when they are
+  recorded: a ⌘Q or ⌘W stored by an earlier version falls back to the action's
+  default instead of registering at launch. Capture judges the printed key
+  rather than its ANSI position, so a non-QWERTY layout cannot hide ⌘Q or turn
+  ⌘A into a reserved combo, ⌘, and ⌘H are reserved with the app menu's other
+  key equivalents, and holding a reserved combo keeps its repeats acting.
+- Closing the Accessibility explainer no longer strands a later grant: coming
+  back to Tiled after granting starts tiling, global hotkeys, birth adoption,
+  and the title-bar gesture without a relaunch.
+- Launch at login can be turned off while the system is waiting for the user
+  to approve the login item.
+- One Accessibility trust flip produces one VoiceOver announcement, from the
+  Settings tab in view.
+- Tile Here follows the row's window when naming a withheld Space re-keys its
+  canvas, and its "no longer tiled" answer reaches the menu instead of being
+  discarded.
+- Naming a withheld Space no longer overwrites an empty canvas's stored layout
+  or splitter positions, and its undo chapters move with the re-keyed canvas,
+  so undo lands windows on the Space the display now names.
+- A restore's late check follows a re-keyed canvas, so an app that ignores the
+  write is still reported instead of vanishing with the old key.
+- A restore that reports success but leaves the window in its old tile is
+  caught after Untile All and after an off-Space swipe back. A reflow growth
+  the app ignores returns the occupancy to the slot the window visibly holds
+  instead of untiling a window still on screen.
+- A window whose frame reads as zero is refused like an unreadable one, and a
+  no-frame refusal from either tiling or expand leaves its sentence in the
+  menu.
+- A move whose freed cells grow a neighbour is one undo, requester included,
+  so undo returns the whole pre-event board.
+- Collapsing a window whose saved frame straddles displays keeps that frame
+  even when its app rounds the size.
+- Accessibility reads during a liveness probe are bounded per fresh element,
+  closed windows' notifications leave the shared observer, a creation
+  baseline retries after an unreadable window list, and display geometry is
+  refreshed before each action so a Dock or menu-bar change applies without a
+  display notification.
+
 ## [1.5.4] - 2026-11-24
 
 ### Fixed

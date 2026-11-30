@@ -54,15 +54,47 @@ enum HotkeyRecorder {
     /// owns. Reserved combos are passed through, never bound: while a
     /// recorder is armed ⌘Q must still quit and ⌘Tab must still switch
     /// apps, exactly as the app menu already promises.
+    ///
+    /// Printable ASCII keys are judged by the character they print, not
+    /// their ANSI keycode, so the decision survives non-QWERTY layouts:
+    /// on AZERTY the key that prints q is `kVK_ANSI_A`, and matching its
+    /// keycode would capture ⌘A (which prints a) while letting ⌘Q
+    /// through. Non-printable keys (Tab, Escape, arrows) keep the
+    /// physical-keycode table. Auto-repeat is deliberately not filtered:
+    /// a held reserved combo must still act (⌘` cycles windows), so every
+    /// repeat passes through instead of being swallowed as a
+    /// non-decisive key.
     static func isSystemReserved(_ event: NSEvent) -> Bool {
-        guard event.type == .keyDown, !event.isARepeat else { return false }
+        guard event.type == .keyDown else { return false }
         let modifiers = carbonFlags(from: event.modifierFlags)
         guard modifiers != 0, !modifierKeyCodes.contains(event.keyCode) else {
             return false
         }
+        if let character = printableASCIICharacter(in: event) {
+            return HotkeyBinding.isSystemReserved(
+                character: character, modifiers: modifiers)
+        }
         return HotkeyBinding(
             modifiers: modifiers, keyCode: UInt32(event.keyCode)
         ).isSystemReserved
+    }
+
+    /// The single printable ASCII character a keypress prints, lowercased,
+    /// or nil when the key has no such identity (Tab, Escape, arrows,
+    /// function keys). The `0x20...0x7E` threshold is what separates a
+    /// character-resolved printable key from a keycode-resolved special
+    /// key. `charactersIgnoringModifiers` keeps Shift, so a shifted letter
+    /// arrives uppercase and is folded here.
+    static func printableASCIICharacter(in event: NSEvent) -> Character? {
+        guard let text = event.charactersIgnoringModifiers?.lowercased(),
+              text.count == 1,
+              let character = text.first,
+              character.unicodeScalars.count == 1,
+              let scalar = character.unicodeScalars.first,
+              scalar.isASCII,
+              (0x20...0x7E).contains(scalar.value)
+        else { return nil }
+        return character
     }
 
     static func outcome(for event: NSEvent) -> Outcome? {

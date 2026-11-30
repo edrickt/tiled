@@ -251,6 +251,77 @@ final class CanvasDirectoryTests: XCTestCase {
             "an absent display is never visible, withheld or not")
     }
 
+    // MARK: Display memo freshness at canvas mutation
+
+    /// A canvas mutation drops the production display memo before it
+    /// reads the screen list: a Dock or menu-bar change may post no
+    /// notification, and the action must still size against the new
+    /// visible frame. The hook runs before the first read.
+    func testCanvasMutationRefreshesScreensBeforeResolvingTheFrame() {
+        let refreshedFrame = CGRect(x: 0, y: 40, width: 1920, height: 1000)
+        let refreshed = ScreenInfo(
+            id: Self.screen.id,
+            frame: Self.screen.frame,
+            visibleFrame: refreshedFrame,
+            name: Self.screen.name,
+            displayID: Self.displayID)
+        var current = [Self.screen]
+        var reads = 0
+        var refreshes = 0
+        var readsWhenRefreshed: [Int] = []
+        let directory = CanvasDirectory(
+            screens: {
+                reads += 1
+                return current
+            },
+            activeSpace: { _ in Self.space },
+            focusedWindow: { nil },
+            frameOf: { _ in nil },
+            preTileFrameOf: { _ in nil },
+            refreshScreens: {
+                refreshes += 1
+                readsWhenRefreshed.append(reads)
+                current = [refreshed]
+            })
+
+        directory.withCanvas(identified) { _ in }
+
+        XCTAssertEqual(
+            directory.canvas(for: identified).visibleFrame, refreshedFrame,
+            "the mutation sees the frame the refresh hook installed")
+        XCTAssertEqual(
+            readsWhenRefreshed, [0],
+            "the hook runs before the first screen read, not after it")
+        XCTAssertEqual(refreshes, 1)
+
+        _ = directory.visibleKeys()
+        _ = directory.canvas(for: identified)
+        XCTAssertEqual(
+            refreshes, 1, "read-only surfaces do not drop the memo")
+    }
+
+    /// An injected provider is the test's own seam: it is never memoized,
+    /// so a canvas mutation sees a display change with no refresh hook at
+    /// all. The production hook is the only caller that needs to exist.
+    func testAnInjectedProviderStaysLiveWithoutARefreshHook() {
+        let refreshedFrame = CGRect(x: 0, y: 40, width: 1920, height: 1000)
+        let refreshed = ScreenInfo(
+            id: Self.screen.id,
+            frame: Self.screen.frame,
+            visibleFrame: refreshedFrame,
+            name: Self.screen.name,
+            displayID: Self.displayID)
+        directory.withCanvas(identified) { _ in }
+        XCTAssertEqual(directory.canvas(for: identified).visibleFrame, Self.screen.visibleFrame)
+
+        screens = [refreshed]
+        directory.withCanvas(identified) { _ in }
+
+        XCTAssertEqual(
+            directory.canvas(for: identified).visibleFrame, refreshedFrame,
+            "an uncached provider is read fresh on the next mutation")
+    }
+
     // MARK: Display renumbering
 
     /// The canvas table keys on the persistent display UUID: the same

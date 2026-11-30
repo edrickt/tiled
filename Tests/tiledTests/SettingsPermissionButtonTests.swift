@@ -133,6 +133,27 @@ final class SettingsPermissionButtonTests: XCTestCase {
         XCTAssertTrue(opened, "The button must open the Accessibility pane.")
     }
 
+    func testGeneralTabSilentPermissionRefreshUpdatesTheRowWithoutAnnouncing() {
+        // Only the selected tab may speak a trust flip; an unselected tab
+        // must still repaint its row so switching to it shows the truth.
+        let tab = GeneralTab(settings: AppSettings(defaults: temporaryDefaults()))
+        var trusted = false
+        tab.isTrustedProvider = { trusted }
+        var announced: [String] = []
+        tab.onAnnouncement = { announced.append($0) }
+        let view = tab.build(size: NSSize(width: 440, height: 480))
+        tab.refreshPermissionState() // baseline: untrusted
+
+        trusted = true
+        tab.refreshPermissionState(announce: false)
+
+        XCTAssertTrue(announced.isEmpty, "silent means no sentence")
+        let button = findButton(titled: "Open Accessibility Settings", in: view)
+        XCTAssertTrue(
+            button?.isHiddenOrHasHiddenAncestor ?? false,
+            "the row still follows the grant when the announcement is silenced")
+    }
+
     func testGeneralTabHidesThePermissionRowWhenTrusted() {
         let tab = GeneralTab(settings: AppSettings(defaults: temporaryDefaults()))
         tab.isTrustedProvider = { true }
@@ -165,6 +186,27 @@ final class SettingsPermissionButtonTests: XCTestCase {
         XCTAssertTrue(opened, "The button must open the Accessibility pane.")
     }
 
+    func testShortcutsTabSilentPermissionRefreshUpdatesTheRowWithoutAnnouncing() {
+        let defaults = temporaryDefaults()
+        let tab = ShortcutsTab(
+            hotkeyStore: HotkeyStore(defaults: defaults), defaults: defaults)
+        var trusted = false
+        tab.isTrustedProvider = { trusted }
+        var announced: [String] = []
+        tab.onAnnouncement = { announced.append($0) }
+        let view = tab.build(size: NSSize(width: 440, height: 480), window: nil)
+        tab.reload() // baseline: untrusted
+
+        trusted = true
+        tab.refreshPermissionState(announce: false)
+
+        XCTAssertTrue(announced.isEmpty, "silent means no sentence")
+        let button = findButton(titled: "Open Accessibility Settings", in: view)
+        XCTAssertTrue(
+            button?.isHiddenOrHasHiddenAncestor ?? false,
+            "the row still follows the grant when the announcement is silenced")
+    }
+
     func testShortcutsTabListsAFailureThatAppearsWhenHotkeysStart() throws {
         // Settings can be sitting on Shortcuts while the permission
         // explainer is up; the first hotkey registration pass happens on
@@ -192,5 +234,70 @@ final class SettingsPermissionButtonTests: XCTestCase {
         XCTAssertNotNil(
             visibleLabel(containing: "could not be registered", in: view),
             "the open Shortcuts tab must list the newly failed hotkey without reopening")
+    }
+
+    func testOneTrustFlipAnnouncesOnlyFromTheSelectedTab() throws {
+        // All three tabs hold the same trust flip; the shell must let only
+        // the one the user can see speak, or VoiceOver queues the same
+        // sentence three times.
+        var trusted = false
+        let defaults = temporaryDefaults()
+        let controller = SettingsWindowController(
+            settings: AppSettings(defaults: defaults),
+            hotkeyStore: HotkeyStore(defaults: defaults),
+            defaults: defaults)
+        defer { controller.close() }
+        controller.isTrustedProvider = { trusted }
+        controller.show(selecting: .welcome)
+
+        let content = try XCTUnwrap(controller.window?.contentView)
+        let tabs = try XCTUnwrap(selectedTabView(in: content))
+        func itemView(_ identifier: String) -> NSView? {
+            tabs.tabViewItems.first { ($0.identifier as? String) == identifier }?.view
+        }
+        let welcomeView = try XCTUnwrap(itemView("welcome"))
+        let generalView = try XCTUnwrap(itemView("general"))
+        let shortcutsView = try XCTUnwrap(itemView("shortcuts"))
+        // Each tab is its controls' action target; retrieve the live tab
+        // objects through the selected window instead of a second copy.
+        let welcome = try XCTUnwrap(
+            findButton(titled: "Got it, show General next time", in: welcomeView)?
+                .target as? WelcomeTab)
+        let general = try XCTUnwrap(
+            findButton(titled: "Open Accessibility Settings", in: generalView)?
+                .target as? GeneralTab)
+        let shortcuts = try XCTUnwrap(
+            findButton(titled: "Open Accessibility Settings", in: shortcutsView)?
+                .target as? ShortcutsTab)
+
+        var welcomeAnnouncements: [String] = []
+        var generalAnnouncements: [String] = []
+        var shortcutsAnnouncements: [String] = []
+        welcome.onAnnouncement = { welcomeAnnouncements.append($0) }
+        general.onAnnouncement = { generalAnnouncements.append($0) }
+        shortcuts.onAnnouncement = { shortcutsAnnouncements.append($0) }
+
+        trusted = true
+        controller.permissionStateDidChange()
+
+        XCTAssertEqual(
+            welcomeAnnouncements,
+            ["Accessibility permission granted; tiled can see and move windows now."],
+            "the selected tab speaks the one flip")
+        XCTAssertTrue(
+            generalAnnouncements.isEmpty,
+            "General's row updates silently while Welcome is selected")
+        XCTAssertTrue(
+            shortcutsAnnouncements.isEmpty,
+            "Shortcuts' row updates silently while Welcome is selected")
+
+        // The grant sequence calls hotkeysDidStart right after the trust
+        // refresh; re-running the pass must not speak the same flip again.
+        controller.hotkeysDidStart()
+        XCTAssertEqual(
+            welcomeAnnouncements.count, 1,
+            "the start completion refreshes the same flip without a second sentence")
+        XCTAssertTrue(generalAnnouncements.isEmpty)
+        XCTAssertTrue(shortcutsAnnouncements.isEmpty)
     }
 }

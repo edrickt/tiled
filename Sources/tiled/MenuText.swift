@@ -218,6 +218,15 @@ enum MenuText {
         "\(windowName ?? "That window") couldn't be tiled: the app refused to resize it."
     }
 
+    /// A reflow survivor could not take the freed cells: its grow write
+    /// reported success and the app never moved it. The canvas put the
+    /// occupancy back to the slot the window visibly holds, and the freed
+    /// cells stay empty. The sentence says what the user lost without
+    /// blaming a refusal the app never gave.
+    static func growthIgnoredAnnouncement(windowName: String?) -> String {
+        "\(windowName ?? "That window") couldn't take the freed space: the app ignored the resize."
+    }
+
     /// A ⌥⇧⏎ expand write was refused. Mirrors `refusedAnnouncement` but
     /// names the expand, not a tiling.
     static func expandRefusedAnnouncement(windowName: String?) -> String {

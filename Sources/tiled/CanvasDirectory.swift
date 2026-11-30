@@ -23,6 +23,11 @@ final class CanvasDirectory {
     private let focusedWindow: () -> WindowHandle?
     private let frameOf: (WindowHandle) -> CGRect?
     private let preTileFrameOf: (WindowHandle) -> CGRect?
+    /// Drops the production display memo before a canvas mutation reads
+    /// the screen list. A Dock or menu-bar change can post no display
+    /// notification, so the memoized provider must be refreshed at action
+    /// time; an injected provider is already live and leaves this empty.
+    private let refreshScreens: () -> Void
 
     /// Per-canvas tiling spaces: each display's each Mission Control
     /// Space runs its own occupancy, records, expansion, splitters, undo
@@ -50,13 +55,15 @@ final class CanvasDirectory {
         activeSpace: @escaping (CGDirectDisplayID) -> SpaceID?,
         focusedWindow: @escaping () -> WindowHandle?,
         frameOf: @escaping (WindowHandle) -> CGRect?,
-        preTileFrameOf: @escaping (WindowHandle) -> CGRect?
+        preTileFrameOf: @escaping (WindowHandle) -> CGRect?,
+        refreshScreens: @escaping () -> Void = {}
     ) {
         self.screens = screens
         self.activeSpace = activeSpace
         self.focusedWindow = focusedWindow
         self.frameOf = frameOf
         self.preTileFrameOf = preTileFrameOf
+        self.refreshScreens = refreshScreens
     }
 
     // MARK: Canvas table
@@ -77,13 +84,13 @@ final class CanvasDirectory {
 
     var allKeys: [TilingSpaceKey] { Array(spaces.keys) }
 
-    /// One canvas mutation funnel: the stored frame is re-resolved from
-    /// the live display set first, so a Dock toggle that fired no
-    /// display-change notification never leaves an action sized from
-    /// stale geometry; an existing canvas is then updated in place, a new
-    /// one established with its own display's visible frame. Every state
-    /// change goes through here so no surface can write around the
-    /// stored frame.
+    /// One canvas mutation funnel: the display memo is dropped and the
+    /// stored frame is re-resolved from the live display set first, so a
+    /// Dock toggle that fired no display-change notification never leaves
+    /// an action sized from stale geometry; an existing canvas is then
+    /// updated in place, a new one established with its own display's
+    /// visible frame. Every state change goes through here so no surface
+    /// can write around the stored frame.
     @discardableResult
     func withCanvas<T>(
         _ space: TilingSpaceKey, _ body: (inout TilingSpace) -> T
@@ -179,22 +186,42 @@ final class CanvasDirectory {
     /// now named, so the canvas is simply re-keyed. Its records (and their
     /// pre-tile frames) move with it, and nothing on screen moves.
     ///
-    /// Only an empty named canvas is re-keyed: two populated canvases for
-    /// one display would have to merge their occupancy, and double-booking
-    /// cells is worse than a stale canvas the manage list can still untile.
+    /// Only a named canvas with no content is re-keyed. Stored layout and
+    /// splitter positions count as content like a splitter backup: an
+    /// empty canvas switched to Sixths or with dragged fractions is still
+    /// the user's choice, and silently replacing it would lose that. When
+    /// the named canvas holds anything the fallback stays and its requests
+    /// keep deferring; that tradeoff is deliberate — a stale canvas the
+    /// manage list can still untile is better than silently merging
+    /// incompatible occupancy.
+    ///
+    /// Undo chapters are retagged with the new key while their records
+    /// move. Each chapter entry names the canvas its window returns to; an
+    /// entry left on the removed key would re-create the withheld canvas
+    /// on undo and defer its writes against a Space the display no longer
+    /// shows. Other canvases' tags and legacy nil tags are untouched.
     private func healedWithheldCanvas(_ key: TilingSpaceKey) -> TilingSpaceKey {
         guard key.space == nil, let screen = key.screen,
             let space = activeSpaceID(on: screen),
-            let canvas = spaces[key]
+            var canvas = spaces[key]
         else { return key }
         let named = TilingSpaceKey(screen: screen, space: space)
         // Only an empty named canvas is replaced: it may already carry a
-        // splitter backup, retained deferred work, an expansion, or a
-        // notice, and dropping any of those would be a silent loss. Two
-        // populated canvases would have to merge occupancy, and a stale
-        // canvas the manage list can still untile is the better failure.
+        // layout choice, splitter positions or a backup, retained deferred
+        // work, an expansion, or a notice, and dropping any of those would
+        // be a silent loss. Two populated canvases would have to merge
+        // occupancy, and a stale canvas the manage list can still untile is
+        // the better failure.
         if let existing = spaces[named], !existing.holdsNothing {
             return key
+        }
+        canvas.undoStack = canvas.undoStack.map { chapter in
+            (snapshot: chapter.snapshot.map { entry in
+                guard entry.space == key else { return entry }
+                var retagged = entry
+                retagged.space = named
+                return retagged
+            }, requester: chapter.requester)
         }
         spaces[key] = nil
         spaces[named] = canvas
@@ -361,10 +388,14 @@ final class CanvasDirectory {
     }
 
     /// Re-resolves the stored visible frame of the named canvases: the
-    /// refresh half of a display change and a swipe back. A canvas whose
-    /// display is absent keeps the geometry it had; it is re-resolved on
-    /// replug. Keys without a canvas yet resolve on first use.
+    /// refresh half of a display change, a swipe back, and every canvas
+    /// mutation. The display list is refreshed first, before any read, so
+    /// a Dock or menu-bar change that posted no notification cannot size
+    /// an action from the memo's stale geometry. A canvas whose display is
+    /// absent keeps the geometry it had; it is re-resolved on replug. Keys
+    /// without a canvas yet resolve on first use.
     func refreshFrames(_ keys: [TilingSpaceKey]) {
+        refreshScreens()
         for key in keys where spaces[key] != nil {
             guard isDisplayAttached(key.screen) else { continue }
             spaces[key]?.visibleFrame = visibleFrame(for: key)

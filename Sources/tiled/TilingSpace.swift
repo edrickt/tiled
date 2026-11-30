@@ -84,11 +84,16 @@ struct TilingSpace {
     var error: String?
 
     /// One deferred off-Space pre-tile restore: the id the write policy
-    /// echoes under (the window's record is gone) plus the frame to land
-    /// on when the canvas becomes visible.
+    /// echoes under (the window's record is gone), the frame to land on
+    /// when the canvas becomes visible, and the frame the window showed
+    /// when the restore was issued. The two frames are the late check's
+    /// evidence: a write that reports success while the frame still sits
+    /// at `from` never left the tile it no longer owns. Nil is a window
+    /// with no tile to be stuck in (a drag-out drop).
     struct DeferredRestore: Equatable {
         let id: WindowID
         let frame: CGRect
+        let from: CGRect?
     }
 
     /// A tiling request or expand/collapse whose write deferred off-Space:
@@ -215,6 +220,11 @@ struct TilingSpace {
         /// refusal it is, so the menu never claims a clean board over a
         /// window still sitting in its old tile.
         var verifyRestores: [RestoreVerification] = []
+        /// Reflow survivors whose growth must be verified one delay
+        /// later. Unlike a placement, the survivor stays tiled on screen:
+        /// its late check rolls the occupancy back to the slot the window
+        /// visibly holds, never discards the record or writes a frame.
+        var verifyGrowth: [GrowthVerification] = []
     }
 
     /// One restore write awaiting its late check: the frame the window was
@@ -228,6 +238,17 @@ struct TilingSpace {
         /// window still sitting there did not take the write; a window
         /// anywhere else did, however much its app rounded the target.
         let from: CGRect
+    }
+
+    /// One reflow survivor's growth awaiting its late check: the window,
+    /// the slot it grew from, and the slot it meant to take. A silent
+    /// ignore leaves it on screen in `from`, so the check puts the
+    /// occupancy back there: the record and the undo chapter describe
+    /// the board the user actually sees.
+    struct GrowthVerification: Equatable {
+        let window: WindowID
+        let from: Slot
+        let to: Slot
     }
 
     /// What one restore did: whether its write landed (false on a gateway
@@ -310,11 +331,15 @@ struct TilingSpace {
     var holdsAnything: Bool { !state.occupants.isEmpty || !undoStack.isEmpty }
 
     /// Whether the canvas holds nothing that replacing it would lose: no
-    /// occupancy, records, history, splitter backup, retained deferred
-    /// work, expansion, or notice. Used when a withheld-Space canvas is
-    /// re-keyed onto the Space its display now names.
+    /// occupancy, records, history, layout choice, splitter positions,
+    /// splitter backup, retained deferred work, expansion, or notice.
+    /// Stored layout and splitter fractions are content like a backup: an
+    /// empty canvas switched to Sixths or with dragged positions is still
+    /// the user's choice. Used when a withheld-Space canvas is re-keyed
+    /// onto the Space its display now names.
     var holdsNothing: Bool {
         state.occupants.isEmpty && records.isEmpty && undoStack.isEmpty
+            && state.layout == .fresh && grid == GridLayout()
             && splitterBackup == nil && deferredRestores.isEmpty
             && deferredRequests.isEmpty && expanded.isEmpty
             && error == nil && notice == nil
@@ -361,6 +386,11 @@ struct TilingSpace {
         // displaced, and leave the window exactly where its app has it.
         if placeWouldLoseTheFrame(id, context: context) {
             context.log("place win\(id): no readable frame, left untiled")
+            // The menu renders the canvas's own notice, not the receipt's
+            // announcement: without this the refusal is spoken once and
+            // then vanishes from the board.
+            error = nil
+            notice = MenuText.tileNoFrameAnnouncement()
             return Outcome(result: .noFrame)
         }
         // Clear this canvas's slate (not the focused one: the requester
@@ -412,8 +442,11 @@ struct TilingSpace {
         if commit.noFrame {
             // The requester never landed: say so without blaming an app
             // that did nothing, and without the eviction narrative a
-            // completed placement would carry.
+            // completed placement would carry. The sentence also has to
+            // land on the canvas's notice: `settle` overwrites whatever
+            // `apply` wrote before dispatching here.
             outcome.result = .noFrame
+            commit.notice = MenuText.tileNoFrameAnnouncement()
         } else if let placement = commit.failures.first(where: { $0.kind == .placement }) {
             // The requester's or displaced window's own write was refused:
             // the outcome names it for the announcement.
@@ -453,7 +486,7 @@ struct TilingSpace {
         // anyone grows into it. The requester, the evicted, and expanded
         // windows never grow.
         var reflowSnapshot: [EvictedWindow] = []
-        var reflowVerifications: [WindowID] = []
+        var reflowGrowth: [GrowthVerification] = []
         if commit.clean, let freed = commit.reflowFreed, !freed.isEmpty {
             // The re-housed window is the one "evictee" that stayed
             // tiled, so it may grow: it re-houses into the slot the
@@ -466,7 +499,7 @@ struct TilingSpace {
                     .filter { !commit.rehoused.contains($0) })
             let reflow = reflow(freed, excluding: skip, context: context)
             reflowSnapshot = reflow.undoEntries
-            reflowVerifications = reflow.moved
+            reflowGrowth = reflow.growth
             actionFailures += reflow.failures
         }
         // Reflow can grow a re-housed window into a larger slot (the
@@ -511,10 +544,12 @@ struct TilingSpace {
             outcome.verify = verificationWindows(for: decision, requester: id)
             outcome.verify.append(
                 contentsOf: decision.windowsToRestore().filter { commit.rehoused.contains($0) })
-            // A reflow survivor's growth is a write like any other: this
-            // event owns its check, since the survivor is not the plan's
-            // requester or a re-housed evictee.
-            outcome.verify += reflowVerifications
+            // A reflow survivor's growth is a write like any other, but
+            // it cannot use the placement rollback: the survivor stays
+            // tiled on screen. Its own check survives scheduling last,
+            // so a re-housed window that grew is judged by its growth,
+            // not by the stale placement expectation.
+            outcome.verifyGrowth = reflowGrowth
         }
         // A restore that left this canvas cannot be rolled back by a late
         // check, but an app that reported success and never moved must
@@ -524,13 +559,22 @@ struct TilingSpace {
         // The reflow's survivors share the event's undo chapter: undo
         // restores the pre-event world in one ⌃⇧⌘Z (a move with no
         // eviction has no chapter of its own, so the reflow starts one).
+        // A mover whose vacated cells grew a survivor joins too: otherwise
+        // undo would shrink the survivor and leave the mover in its new
+        // slot, which is not the board the event replaced. A plain move
+        // with no reflow still pushes no chapter.
         // A re-housed window that then grew carries two entries: keep
         // the first (its pre-event slot), or undo's last-write-wins
         // would park it in the intermediate re-house slot.
         var chapter = (commit.snapshot ?? []) + reflowSnapshot
+        var chapterRequester = commit.requester
+        if !reflowSnapshot.isEmpty, let requesterEntry = commit.requesterEntry {
+            chapter.append(requesterEntry)
+            chapterRequester = id
+        }
         var seenHandles = Set<WindowHandle>()
         chapter.removeAll { !seenHandles.insert($0.handle).inserted }
-        pushUndo(snapshot: chapter, requester: commit.requester)
+        pushUndo(snapshot: chapter, requester: chapterRequester)
         return outcome
     }
 
@@ -889,6 +933,7 @@ struct TilingSpace {
         }
         let restoreBatch = restore(
             evicted.filter { rehouse[$0] == nil }, context: context)
+        commit.requesterEntry = requesterEntry
         let placement = place(
             window: id, into: slot, context: context, observed: &commit.observed)
         switch placement {
@@ -1017,6 +1062,12 @@ struct TilingSpace {
         var notice: String?
         var snapshot: [EvictedWindow]?
         var requester: WindowID?
+        /// The mover's vacated-slot entry, captured before its write. A
+        /// move to a free slot has no eviction snapshot, but when its
+        /// freed cells reflow into a survivor, settle appends this entry
+        /// and names the requester so one undo returns the pre-event
+        /// board.
+        var requesterEntry: EvictedWindow?
         var reflowFreed: Set<TileCell>?
         /// Windows that stayed tiled by re-housing: the request made room
         /// for them, so they keep their record and are never restored.
@@ -1301,14 +1352,18 @@ struct TilingSpace {
     /// the move transaction; a deferred off-Space write stands and is
     /// returned as such so the event narrates the deferral.
     /// Whether placing `id` would have no pre-tile frame to record: a
-    /// first tiling whose live frame reads nil and whose record carries no
-    /// frame yet. The only window this can strand, so the refusal check
-    /// and `place` share one predicate.
+    /// first tiling whose live frame reads nil or the `.zero` sentinel and
+    /// whose record carries no frame yet. `.zero` means "no frame
+    /// recorded", not a real geometry: `restore` refuses to write it, so
+    /// accepting it here would strand the window on a later untile. The
+    /// only window this can strand, so the refusal check and `place` share
+    /// one predicate.
     private func placeWouldLoseTheFrame(_ id: WindowID, context: Context) -> Bool {
         guard state.slot(of: id) == nil, let record = records[id],
             record.preTileFrame == .zero
         else { return false }
-        return context.gateway.frame(of: record.handle) == nil
+        guard let live = context.gateway.frame(of: record.handle) else { return true }
+        return live == .zero
     }
 
     private mutating func place(
@@ -1320,8 +1375,13 @@ struct TilingSpace {
         if move.from == nil {
             // First tiling: remember where to restore when untiled.
             // A window moving between overlapping slots (e.g. Left -> BottomLeft)
-            // keeps its original pre-tile frame.
-            guard let live = context.gateway.frame(of: record.handle)
+            // keeps its original pre-tile frame. A `.zero` live frame is
+            // the "no frame recorded" sentinel, not a geometry `restore`
+            // can ever write back, so it reads as unreadable and the
+            // stored frame (when there is one) answers instead.
+            let live = context.gateway.frame(of: record.handle)
+            let readable = live == .zero ? nil : live
+            guard let preTile = readable
                 ?? (record.preTileFrame == .zero ? nil : record.preTileFrame)
             else {
                 // Defensive: `apply` refused before anything was
@@ -1329,7 +1389,7 @@ struct TilingSpace {
                 // the same refusal rather than a zero pre-tile frame.
                 return .noFrame
             }
-            record.preTileFrame = live
+            record.preTileFrame = preTile
             records[id] = record
         }
         let result = move.commit(in: &self, context: context)
@@ -1412,8 +1472,10 @@ struct TilingSpace {
             if result == .deferredOffSpace {
                 // Deferred: nothing was written. Retain the sized restore so the
                 // swipe-back reassert lands it once the canvas is visible.
+                // `from` is the frame the late check reads back: an app
+                // that ignores the landing write leaves the window here.
                 deferredRestores[record.handle] = DeferredRestore(
-                    id: id, frame: target)
+                    id: id, frame: target, from: from)
             }
             if result == .written, let from {
                 // Only a window leaving a tile can end up stranded in it;
@@ -1484,9 +1546,12 @@ struct TilingSpace {
     /// lands here, exactly as a deferred reflow lands on the reassert. A
     /// canvas still hidden defers it again; a genuine refusal is returned
     /// for the reassert's one sentence, so this pass's named failure can
-    /// never be replaced by the request pass's generic count. The window is
-    /// already untiled, so its tracker entry is cleared after the write (no
-    /// phantom expectation).
+    /// never be replaced by the request pass's generic count. A write the
+    /// app answers with success but leaves at the frame it was deferred
+    /// from is the same silent ignore the visible restore's late check
+    /// narrates: the window never left the tile it no longer owns. The
+    /// window is already untiled, so its tracker entry is cleared after
+    /// the write (no phantom expectation).
     private mutating func reconcileDeferredRestores(context: Context) -> [Failure] {
         guard !deferredRestores.isEmpty else { return [] }
         var failures: [Failure] = []
@@ -1498,18 +1563,33 @@ struct TilingSpace {
             context.gateway.liveness(of: $0.key) != .dead
         }
         deferredRestores = Self.reconcile(pending) { handle, restore in
-            let result = context.frameWriter.write(
+            let report = context.frameWriter.writeReportingApplied(
                 restore.id, handle: handle, to: restore.frame,
                 bounds: visibleFrame, on: context.space, check: .none)
             context.tracker.forget(restore.id)
-            if result == .refused {
+            let name = context.gateway.appName(of: handle) ?? "A window"
+            if report.result == .refused {
                 failures.append(
                     Failure(
-                        window: restore.id,
-                        windowName: context.gateway.appName(of: handle) ?? "A window",
+                        window: restore.id, windowName: name,
+                        kind: .restore, frame: restore.frame))
+            } else if report.result == .written,
+                let from = restore.from,
+                let applied = report.applied,
+                DragTracker.framesClose(
+                    applied, from, tolerance: DragTracker.echoTolerance),
+                !DragTracker.framesClose(
+                    applied, restore.frame, tolerance: DragTracker.echoTolerance)
+            {
+                // The write "succeeded" and the frame never moved: the
+                // app ignored it, exactly as the visible restore's late
+                // check would find. Narrate the restore as failed.
+                failures.append(
+                    Failure(
+                        window: restore.id, windowName: name,
                         kind: .restore, frame: restore.frame))
             }
-            return result
+            return report.result
         }
         return failures
     }
@@ -1620,11 +1700,11 @@ struct TilingSpace {
     /// travel to the action that triggered it.
     struct ReflowResult {
         var undoEntries: [EvictedWindow] = []
-        /// The survivors this pass grew, in the order their writes landed:
-        /// the settled event verifies each one, because a survivor that
-        /// reports success and never moves would leave state claiming a
-        /// slot the screen never took.
-        var moved: [WindowID] = []
+        /// The survivors this pass grew, with the slot each left and
+        /// took: the settled event verifies each one, because a survivor
+        /// that reports success and never moves would leave state
+        /// claiming a slot the screen never took.
+        var growth: [GrowthVerification] = []
         var failures: [Failure] = []
     }
 
@@ -1697,7 +1777,21 @@ struct TilingSpace {
                     evictedEntry(for: move.id, slot: $0, space: context.space)
                 }
             },
-            moved: moves.map(\.id))
+            growth: moves.compactMap { move in
+                move.from.map {
+                    GrowthVerification(window: move.id, from: $0, to: move.to)
+                }
+            })
+    }
+
+    /// Rolls a reflow survivor's occupancy back after its growth write was
+    /// silently ignored. The screen never moved, so nothing is written
+    /// here: the window keeps its record and its slot and stays exactly
+    /// where the app left it. The controller owns the tracker reset and
+    /// the narration; this is only the occupancy put back.
+    mutating func rollbackGrowth(_ growth: GrowthVerification) {
+        guard state.slot(of: growth.window) == growth.to else { return }
+        state.commit(window: growth.window, into: growth.from)
     }
 
     /// One push pass through the shared write policy: the pairs the
@@ -1850,8 +1944,11 @@ struct TilingSpace {
                     id, handle: record.handle, to: drop.target,
                     bounds: drop.bounds, on: drop.space, check: .none)
                 if result == .deferredOffSpace {
+                    // A drag-out drop writes the frame the user already
+                    // dropped the window at; there is no old tile for a
+                    // late check to find it stuck in.
                     deferredRestores[record.handle] = DeferredRestore(
-                        id: id, frame: drop.target)
+                        id: id, frame: drop.target, from: nil)
                 } else if result == .refused {
                     error = MenuText.restoreFailureMessage(
                         [appName(id, context: context) ?? "A window"])
@@ -1877,7 +1974,8 @@ struct TilingSpace {
         if let message = Self.failureMessage(reflow.failures) {
             error = message
         }
-        return Outcome(forget: [id], raise: slot != nil, verify: reflow.moved)
+        return Outcome(
+            forget: [id], raise: slot != nil, verifyGrowth: reflow.growth)
     }
 
     /// Prime the tracker's intent for the slot rects a following undo will
@@ -1989,11 +2087,23 @@ struct TilingSpace {
         // No record and no live frame: the window has no sane geometry to
         // return to on collapse, so refuse to guess. A distinct result
         // keeps the receipt from reporting an expansion that never
-        // happened (and from blaming an app that did nothing).
-        guard let record = records[id] else { return Outcome(result: .expandNoFrame) }
+        // happened (and from blaming an app that did nothing). The
+        // sentence belongs on the canvas notice too: the menu renders
+        // that, not the one-shot receipt.
+        guard let record = records[id] else {
+            error = nil
+            notice = MenuText.expandNoFrameAnnouncement()
+            return Outcome(result: .expandNoFrame)
+        }
         let current = context.gateway.frame(of: record.handle) ?? record.preTileFrame
         // No readable frame anywhere: same refusal, for the same reason.
-        guard current != .zero else { return Outcome(result: .expandNoFrame) }
+        // A `.zero` frame is the "no frame recorded" sentinel; collapsing
+        // back to it would strand the window with no geometry.
+        guard current != .zero else {
+            error = nil
+            notice = MenuText.expandNoFrameAnnouncement()
+            return Outcome(result: .expandNoFrame)
+        }
         let target = visibleFrame
         error = nil
         notice = nil

@@ -396,6 +396,48 @@ final class DragTrackerTests: XCTestCase {
             "the repair is one shot")
     }
 
+    func testASettleOverrideCanRestartAfterAnEchoConvergingFrame() {
+        // The departing-animation guard must not poison the arm forever:
+        // after a close match, a non-close frame resets the sighting run
+        // (the animation moved on), and a later session-end revert to the
+        // same gesture frame must start a fresh run. The reset used to keep
+        // the old last-sighted frame, so the new run's first close tick was
+        // swallowed as a duplicate and its second could only count one
+        // sighting: the stuck session was never re-issued.
+        let tiled = GridLayout().rect(for: .sixthsRightTwoThirds, in: visibleFrame)
+        tile(1, .sixthsRightTwoThirds, frame: tiled)
+
+        var gesture = tiled
+        gesture.size.height -= 100
+        drag(1, from: tiled, to: gesture, tracker: tracker)
+        tracker.mouseLifted()
+        XCTAssertEqual(decisions, [.resize(1)])
+
+        tracker.markExpected(1, tiled)
+
+        // The departing animation's first match at the gesture frame.
+        tracker.handleChange(id: 1, frame: gesture)
+        XCTAssertEqual(decisions, [.resize(1)], "one sighting is not proof")
+
+        // A frame that converges on the echo instead (same distance from
+        // the write, but not a match of the gesture): the run resets.
+        tracker.handleChange(id: 1, frame: tiled.offsetBy(dx: 50, dy: 0))
+        XCTAssertEqual(decisions, [.resize(1)], "the animation moved on")
+
+        // The app's session really reverts to the gesture frame. Its first
+        // close tick repeats the pre-reset frame and must count again; the
+        // second, distinct close frame proves the override.
+        tracker.handleChange(id: 1, frame: gesture)
+        XCTAssertEqual(
+            decisions, [.resize(1)],
+            "the restarted run needs its second sighting")
+        tracker.handleChange(id: 1, frame: gesture.offsetBy(dx: 2, dy: 0))
+
+        XCTAssertEqual(
+            decisions, [.resize(1), .snapback(1)],
+            "the restarted sighting run re-issues the settle")
+    }
+
     func testSubNoiseFinalTickKeepsATitleBarDragAlive() {
         // A 1pt tick in a title-bar drag classifies as shape-less and
         // takes the conservative resize fallback. It must not clear the

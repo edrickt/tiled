@@ -87,6 +87,37 @@ final class ControllerBulkOperationTests: XCTestCase {
             "untile-all leaves every window at the quarter footprint")
     }
 
+    /// Untile-all re-observes every restored window for its undo chapter.
+    /// Those fresh floating records must not silence the restore's late
+    /// check: a silent ignore is still narrated, and the check never
+    /// rolls the board back (the restore is the recovery).
+    func testUntileAllSilentIgnoreIsNarratedAndLeavesTheBoardEmpty() {
+        let a = harness.addFocusedWindow(frame: CGRect(x: 0, y: 0, width: 600, height: 400))
+        controller.handle(slot: .topLeft)
+        let b = gateway.addWindow(frame: CGRect(x: 500, y: 100, width: 700, height: 500))
+        gateway.focused = b
+        controller.handle(slot: .topRight)
+        XCTAssertEqual(canvas.state.tiledWindows.count, 2)
+        gateway.silentIgnore.insert(a)
+        let before = harness.verifyFires.count
+
+        controller.untileAll()
+
+        XCTAssertTrue(canvas.state.occupants.isEmpty, "untile-all releases every slot")
+        XCTAssertEqual(
+            harness.verifyFires.count, before + 2,
+            "every restore write schedules its late check")
+        for fire in Array(harness.verifyFires[before...]) { fire() }
+
+        XCTAssertEqual(
+            canvas.error,
+            MenuText.restoreFailureMessage(["TestApp"]),
+            "the menu names the window that ignored its restore")
+        XCTAssertTrue(
+            canvas.state.occupants.isEmpty,
+            "the restore check narrates; it never rolls the board back")
+    }
+
     // MARK: Layout-switch undo lifecycle
 
     func testUndoLayoutSwitchReturnsEvictedWindowsAndTheLayout() {
@@ -499,6 +530,65 @@ final class ControllerBulkOperationTests: XCTestCase {
         XCTAssertTrue(canvas.state.occupants.isEmpty, "nothing was tiled")
     }
 
+    /// The menu renders the canvas's notice, not the one-shot receipt:
+    /// a no-frame refusal has to land there and clear an older error, or
+    /// the board keeps describing a different action.
+    func testSlotNoFrameSentenceLandsInTheCanvasNoticeAndMenu() {
+        harness.addFocusedWindow()
+        controller.handle(slot: .topLeft)
+        let refused = harness.addFocusedWindow(
+            frame: CGRect(x: 900, y: 50, width: 600, height: 450))
+        gateway.refuseNextWrites(refused)
+        controller.handle(slot: .topRight)
+        XCTAssertNotNil(canvas.error, "the older refusal is the prior error")
+        let zero = gateway.addWindow(frame: .zero)
+        gateway.focused = zero
+
+        let receipt = controller.handle(slotKey: .bottomLeft)
+
+        XCTAssertFalse(receipt.performed)
+        XCTAssertEqual(canvas.notice, MenuText.tileNoFrameAnnouncement())
+        XCTAssertNil(canvas.error, "the no-frame refusal supersedes the older error")
+        XCTAssertEqual(
+            menuNotice(), MenuText.tileNoFrameAnnouncement(),
+            "the menu snapshot carries the same sentence")
+    }
+
+    /// The expand toggle's no-frame refusal is the same story: the notice
+    /// survives on the canvas, the older error goes, and the menu shows
+    /// the sentence the user heard.
+    func testExpandNoFrameSentenceLandsInTheCanvasNoticeAndMenu() {
+        harness.addFocusedWindow()
+        controller.handle(slot: .topLeft)
+        let refused = harness.addFocusedWindow(
+            frame: CGRect(x: 900, y: 50, width: 600, height: 450))
+        gateway.refuseNextWrites(refused)
+        controller.handle(slot: .topRight)
+        XCTAssertNotNil(canvas.error, "the older refusal is the prior error")
+        let zero = gateway.addWindow(frame: .zero)
+        gateway.focused = zero
+
+        let receipt = controller.handleExpandToggle()
+
+        XCTAssertFalse(receipt.performed)
+        XCTAssertEqual(receipt.announcement, MenuText.expandNoFrameAnnouncement())
+        XCTAssertEqual(canvas.notice, MenuText.expandNoFrameAnnouncement())
+        XCTAssertNil(canvas.error, "the no-frame refusal supersedes the older error")
+        XCTAssertEqual(
+            menuNotice(), MenuText.expandNoFrameAnnouncement(),
+            "the menu snapshot carries the same sentence")
+    }
+
+    /// The menu pass a real presenter builds: the canvas notice is the
+    /// overlay input, so a test reads exactly what the menu row would.
+    private func menuNotice() -> String? {
+        let reads = MenuReads(
+            space: controller.focusedTilingSpace, controller: controller,
+            isTrusted: true, failedActions: [],
+            binding: { $0.defaultBinding })
+        return MenuModel.Snapshot(reads: reads, notice: canvas.notice).notice
+    }
+
     func testTiledWindowsInfoIsSortedBySlot() {
         // Tile in reverse slot order; presentation must sort by rawValue.
         harness.addFocusedWindow()
@@ -866,6 +956,43 @@ final class ControllerBulkOperationTests: XCTestCase {
             "a re-tiled window is not a window that ignored its restore")
     }
 
+    /// A restore's late check captures the canvas key at schedule time.
+    /// The display names its Space and the withheld canvas is healed
+    /// before the check fires; the silent-ignore failure must follow the
+    /// window to the named canvas instead of vanishing into a key that no
+    /// longer exists.
+    func testTheRestoreCheckFollowsAHealedCanvasInsteadOfDroppingItsFailure() {
+        let handle = harness.addFocusedWindow()
+        controller.handle(slot: .topLeft)
+        let id = controller.registeredID(for: handle)!
+        gateway.silentIgnore.insert(handle)
+        controller.untile(window: id)
+        guard let restoreCheck = harness.verifyFires.last else {
+            return XCTFail("the restore should schedule its check")
+        }
+
+        // A second window tiles on the withheld fallback, then the display
+        // names its Space: the next focus resolution re-keys the canvas.
+        let other = harness.addFocusedWindow(
+            frame: CGRect(x: 900, y: 100, width: 500, height: 400))
+        controller.handle(slot: .topLeft)
+        let space = SpaceID(rawValue: 201)
+        gateway.activeSpaces = [Self.screen.displayID: space]
+        controller.handle(slotKey: .topRight)
+        let named = TilingSpaceKey(screen: Self.screen.id, space: space)
+        XCTAssertEqual(
+            controller.canvas(for: named).state.slot(of: controller.registeredID(for: other)!),
+            .topRight,
+            "the heal moved the second window onto the named canvas")
+
+        restoreCheck()
+
+        XCTAssertEqual(
+            controller.canvas(for: named).error,
+            MenuText.restoreFailureMessage(["TestApp"]),
+            "the silent-ignore error lands on the named canvas the window moved to")
+    }
+
     func testTileHereAfterTheRowsWindowDiedAnswersInsteadOfTilingTheSlot() {
         let rowWindow = harness.addFocusedWindow()
         controller.handle(slot: .topLeft)
@@ -879,6 +1006,12 @@ final class ControllerBulkOperationTests: XCTestCase {
         XCTAssertFalse(receipt.performed)
         XCTAssertEqual(
             receipt.announcement, MenuText.tileHereNoLongerTiledAnnouncement())
+        XCTAssertEqual(
+            receipt.notice, receipt.announcement,
+            "the receipt carries the sentence it says")
+        XCTAssertEqual(
+            canvas.notice, receipt.announcement,
+            "the focused canvas notice carries it too, so the menu is not silent")
         XCTAssertNil(
             canvas.state.slot(of: controller.registeredID(for: other) ?? 0),
             "the focused window was not tiled into the dead row's slot")

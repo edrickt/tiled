@@ -33,6 +33,23 @@ enum LaunchAtLoginPresentation: Equatable {
     }
 }
 
+/// What one click on the Launch at login row does. Registering while the
+/// system waits for approval throws instead of approving the item, so that
+/// direction is blocked; unregistering is how the user turns the item off,
+/// and it must stay reachable from the awaiting-approval row.
+enum LaunchAtLoginAction: Equatable {
+    case register
+    case unregister
+    case blockedByApproval
+
+    static func make(
+        presentation: LaunchAtLoginPresentation, enable: Bool
+    ) -> Self {
+        if enable, presentation == .awaitingApproval { return .blockedByApproval }
+        return enable ? .register : .unregister
+    }
+}
+
 /// The General tab: two checkboxes plus the guide re-entry.
 ///
 /// Owns its controls and their actions; the shell reads `firstControl`
@@ -66,6 +83,8 @@ final class GeneralTab: NSObject {
     /// Last probed trust state, so a visible permission-row flip can be
     /// announced instead of being a silent layout jump.
     private var lastKnownTrusted: Bool?
+    /// Test seam: receives the permission-flip sentence the row announces.
+    var onAnnouncement: ((String) -> Void)?
 
     /// First control, for the shell's initial-focus placement.
     var firstControl: NSButton? { launchAtLoginCheckbox }
@@ -224,23 +243,31 @@ final class GeneralTab: NSObject {
 
     /// Re-probes trust so the permission row tracks reality without
     /// waiting for the next show(); the shell's permission poll calls
-    /// this when trust may have flipped.
-    func refreshPermissionState() {
+    /// this when trust may have flipped. `announce: false` still updates
+    /// the row and the remembered trust, but stays silent: the shell asks
+    /// the tabs the user cannot see to refresh quietly.
+    func refreshPermissionState(announce: Bool = true) {
         let trusted = isTrustedProvider?() ?? true
         permissionRow?.isHidden = trusted
         // Only a visible-state flip is announced; the first probe just
         // sets the baseline. Post against the row itself; announcements
         // for non-visible elements are dropped by the system anyway.
-        if let previous = lastKnownTrusted, previous != trusted, let row = permissionRow {
-            NSAccessibility.post(
-                element: row,
-                notification: .announcementRequested,
-                userInfo: [
-                    .announcement: trusted
-                        ? "Accessibility permission granted; tiled can see and move windows now."
-                        : "Tiled can't see or move windows: Accessibility permission is off.",
-                    .priority: NSAccessibilityPriorityLevel.high.rawValue,
-                ])
+        if let previous = lastKnownTrusted, previous != trusted {
+            let sentence = trusted
+                ? "Accessibility permission granted; tiled can see and move windows now."
+                : "Tiled can't see or move windows: Accessibility permission is off."
+            if announce {
+                onAnnouncement?(sentence)
+                if let row = permissionRow {
+                    NSAccessibility.post(
+                        element: row,
+                        notification: .announcementRequested,
+                        userInfo: [
+                            .announcement: sentence,
+                            .priority: NSAccessibilityPriorityLevel.high.rawValue,
+                        ])
+                }
+            }
         }
         lastKnownTrusted = trusted
     }
@@ -257,11 +284,14 @@ final class GeneralTab: NSObject {
         let enable = sender.state == .on
         let presentation = LaunchAtLoginPresentation.make(
             status: SMAppService.mainApp.status)
-        if presentation == .awaitingApproval {
+        if LaunchAtLoginAction.make(
+            presentation: presentation, enable: enable) == .blockedByApproval
+        {
             // The item exists; the system is waiting for the user to allow
             // it in Login Items. register() throws in this state and would
             // hide the real step behind a bundle-error message, so the row
-            // stays checked and points at the approval instead.
+            // stays checked and points at the approval instead. Turning it
+            // off is not blocked: unregister withdraws the item.
             sender.state = .on
             refreshLaunchAtLoginState()
             return

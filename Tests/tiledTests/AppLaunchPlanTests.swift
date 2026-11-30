@@ -3,9 +3,10 @@ import XCTest
 @testable import tiled
 
 /// Pins the launch decisions extracted from `AppDelegate`: trusted start
-/// versus the permission explainer, first-run Welcome, and hidden-icon
-/// recovery. Every row of the truth table is literal, so swapping any
-/// branch fails here without constructing the delegate.
+/// versus the permission explainer, the activation that starts tiling
+/// after an explainer was dismissed before the grant, first-run Welcome,
+/// and hidden-icon recovery. Every row of the truth table is literal, so
+/// swapping any branch fails here without constructing the delegate.
 final class AppLaunchPlanTests: XCTestCase {
     private func assertPlan(
         _ plan: AppLaunchPlan,
@@ -125,6 +126,30 @@ final class AppLaunchPlanTests: XCTestCase {
             waitForPermission: { waited += 1 })
         XCTAssertEqual(started, 1)
         XCTAssertEqual(waited, 1, "an untrusted plan waits for the permission")
+    }
+
+    // MARK: Activation after the explainer
+
+    func testATrustedActivationStartsWhenTheExplainerWasDismissedBeforeTheGrant() {
+        // The poll stopped with the explainer; no hotkey service exists
+        // yet, so the activation after the grant must start tiling.
+        XCTAssertTrue(
+            AppStartAfterActivation.shouldStart(
+                isTrusted: true, hotkeysStarted: false))
+    }
+
+    func testAnActivationNeverStartsTilingTwiceOrUntrusted() {
+        XCTAssertFalse(
+            AppStartAfterActivation.shouldStart(
+                isTrusted: true, hotkeysStarted: true),
+            "a started app treats activation as focus, not another start")
+        XCTAssertFalse(
+            AppStartAfterActivation.shouldStart(
+                isTrusted: false, hotkeysStarted: false),
+            "without trust the explainer/poll still owns the wait")
+        XCTAssertFalse(
+            AppStartAfterActivation.shouldStart(
+                isTrusted: false, hotkeysStarted: true))
     }
 
     // MARK: Start completion

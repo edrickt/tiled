@@ -79,6 +79,32 @@ final class ExpandToggleTests: XCTestCase {
         XCTAssertEqual(gateway.frame(of: handle), original)
     }
 
+    func testCollapseKeepsAStraddlingPreExpandFrameTheAppRounded() {
+        // The pre-expand frame runs past the display edge (a window the
+        // user had straddling displays). Expanding saved it; collapsing
+        // asks the app for it again. The app rounds the size, which is the
+        // clamp signature the write policy repairs — but the target itself
+        // already sits outside the visible frame, so the repair must not
+        // pull the user's placement inside.
+        let original = CGRect(x: 1400, y: 100, width: 400, height: 600)
+        let rounded = CGRect(x: 1400, y: 100, width: 410, height: 600)
+        let handle = gateway.addWindow(frame: original)
+        gateway.focused = handle
+        gateway.writtenFrame = { _, target in
+            target == original ? rounded : target
+        }
+
+        controller.handleExpandToggle()
+        controller.handleExpandToggle()
+
+        XCTAssertEqual(
+            gateway.frame(of: handle), rounded,
+            "the app's rounded answer to the straddling restore stands unchanged")
+        XCTAssertEqual(
+            gateway.writes.count, 2,
+            "expand and collapse: the out-of-bounds target gets no repair write")
+    }
+
     func testExpandOfAnAlreadyExpandedWindowIssuesNoWrite() {
         // The target equals the live frame: the shared write policy
         // skips it, so no expectation is armed that would never

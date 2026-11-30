@@ -253,6 +253,15 @@ final class MenuTextTests: XCTestCase {
 
     // MARK: Action receipt announcements
 
+    func testGrowthIgnoredAnnouncementNamesTheLostSpaceNotARefusal() {
+        XCTAssertEqual(
+            MenuText.growthIgnoredAnnouncement(windowName: "Safari"),
+            "Safari couldn't take the freed space: the app ignored the resize.")
+        XCTAssertEqual(
+            MenuText.growthIgnoredAnnouncement(windowName: nil),
+            "That window couldn't take the freed space: the app ignored the resize.")
+    }
+
     func testEvictAnnouncement() {
         XCTAssertEqual(MenuText.evictedAnnouncement(), "Focused window evicted.")
     }

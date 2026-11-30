@@ -140,6 +140,42 @@ final class HotkeyBindingTests: XCTestCase {
         XCTAssertEqual(reloaded.binding(for: .topLeft), custom)
     }
 
+    /// `set` bypasses `apply`: a 1.5.3 store really held ⌘Q (recorded
+    /// before reserved combos were refused). Loading must sanitize it so
+    /// launch registers the factory default, not the reserved combo.
+    func testStoredSystemReservedBindingFallsBackToDefault() {
+        let store = makeStore()
+        store.set(
+            HotkeyBinding(modifiers: UInt32(cmdKey), keyCode: UInt32(kVK_ANSI_Q)),
+            for: .topLeft)
+        XCTAssertEqual(
+            store.binding(for: .topLeft), HotkeyStore.defaultBinding(for: .topLeft),
+            "a reserved stored entry degrades to the factory default")
+
+        let defaults = UserDefaults(suiteName: suiteName)!
+        XCTAssertEqual(
+            HotkeyStore(defaults: defaults).binding(for: .topLeft),
+            HotkeyStore.defaultBinding(for: .topLeft),
+            "a reload sanitizes the same entry")
+    }
+
+    /// The app shell's main-menu key equivalents are reserved exactly like
+    /// macOS's: ⌘, opens Settings and ⌘H hides Tiled, so a stored entry for
+    /// either falls back to the action's factory default.
+    func testStoredAppShellCombosFallBackToDefaults() {
+        let store = makeStore()
+        let reserved = [
+            HotkeyBinding(modifiers: UInt32(cmdKey), keyCode: UInt32(kVK_ANSI_Comma)),
+            HotkeyBinding(modifiers: UInt32(cmdKey), keyCode: UInt32(kVK_ANSI_H)),
+        ]
+        for binding in reserved {
+            store.set(binding, for: .expand)
+            XCTAssertEqual(
+                store.binding(for: .expand), HotkeyService.expandDefaultBinding,
+                "\(binding.label ?? "combo") belongs to the app shell")
+        }
+    }
+
     func testDisabledSlotPersists() {
         let defaults = UserDefaults(suiteName: suiteName)!
         HotkeyStore(defaults: defaults).set(
@@ -181,6 +217,8 @@ final class HotkeyBindingTests: XCTestCase {
             HotkeyBinding(modifiers: UInt32(cmdKey), keyCode: UInt32(kVK_ANSI_Q)),
             HotkeyBinding(modifiers: UInt32(cmdKey), keyCode: UInt32(kVK_Tab)),
             HotkeyBinding(modifiers: UInt32(cmdKey), keyCode: UInt32(kVK_Space)),
+            HotkeyBinding(modifiers: UInt32(cmdKey), keyCode: UInt32(kVK_ANSI_Comma)),
+            HotkeyBinding(modifiers: UInt32(cmdKey), keyCode: UInt32(kVK_ANSI_H)),
         ]
 
         for candidate in reserved {

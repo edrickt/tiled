@@ -36,11 +36,21 @@ struct HotkeyBinding: Equatable {
     /// bindable: the recorder passes them through so they keep acting
     /// (Quit, the app switcher, Spotlight, Mission Control), and
     /// `HotkeyStore.apply` refuses them so a hand-edited or corrupt
-    /// default cannot register one either. Taking ⌘Q from the whole
-    /// system with one keystroke is not a tiling decision.
+    /// default cannot register one either. `HotkeyStore.binding(for:)`
+    /// refuses them at load time too, so a store written before those
+    /// guards existed (1.5.3 captured ⌘Q) falls back to its factory
+    /// default instead of registering at launch. Taking ⌘Q from the
+    /// whole system with one keystroke is not a tiling decision.
     ///
     /// Deliberately short: the system-wide combos a user reaches for
-    /// while a recorder is armed, each with the action it owns.
+    /// while a recorder is armed, plus the app shell's own main-menu key
+    /// equivalents, each with the action it owns.
+    ///
+    /// This table is physical-keycode based, so it is not layout-aware:
+    /// it sanitizes stored bindings and resolves the non-printable keys
+    /// (Tab, Escape, arrows). The recorder judges printable keys through
+    /// `systemReservedCharacterCombos`, so a layout substitution cannot
+    /// hide a reserved combo from capture.
     private static let systemReservedCombos: [(modifiers: UInt32, keyCode: UInt32)] = [
         (UInt32(cmdKey), UInt32(kVK_ANSI_Q)),  // Quit
         (UInt32(cmdKey), UInt32(kVK_ANSI_W)),  // Close Window
@@ -59,10 +69,54 @@ struct HotkeyBinding: Equatable {
         (UInt32(controlKey), UInt32(kVK_RightArrow)),  // Space to the right
         (UInt32(cmdKey), UInt32(kVK_ANSI_Grave)),  // Cycle windows
         (UInt32(cmdKey | shiftKey), UInt32(kVK_ANSI_Grave)),  // Cycle backwards
+        (UInt32(cmdKey), UInt32(kVK_ANSI_Comma)),  // Settings… (app menu)
+        (UInt32(cmdKey), UInt32(kVK_ANSI_H)),  // Hide Tiled (app menu)
     ]
 
-    /// Whether macOS or the app shell already owns this combo. A disabled
-    /// binding owns nothing, so it is never reserved.
+    /// Printable-character reservations: the same combos as
+    /// `systemReservedCombos`, keyed by what the key prints instead of its
+    /// physical ANSI code. The recorder consults this table for single
+    /// printable ASCII characters and never falls back to the keycode for
+    /// them: on AZERTY the key that prints q is `kVK_ANSI_A`, so a keycode
+    /// comparison would capture ⌘A (which prints a there) while letting
+    /// ⌘Q through. `charactersIgnoringModifiers` keeps Shift, so the
+    /// shifted punctuation entry accepts both spellings (⇧⌘` arrives as
+    /// "~" on a US layout and as "`" where the layout has no shifted
+    /// glyph).
+    static let systemReservedCharacterCombos: [(modifiers: UInt32, character: Character)] = [
+        (UInt32(cmdKey), "q"),  // Quit
+        (UInt32(cmdKey), "w"),  // Close Window
+        (UInt32(cmdKey | shiftKey), "q"),  // Log Out
+        (UInt32(cmdKey | optionKey | shiftKey), "q"),  // Log Out now
+        (UInt32(cmdKey | controlKey), "q"),  // Lock Screen
+        (UInt32(cmdKey), " "),  // Spotlight
+        (UInt32(cmdKey | optionKey), " "),  // Finder search
+        (UInt32(cmdKey | controlKey), " "),  // Character Viewer
+        (UInt32(cmdKey), "`"),  // Cycle windows
+        (UInt32(cmdKey | shiftKey), "`"),  // Cycle backwards, unshifted spelling
+        (UInt32(cmdKey | shiftKey), "~"),  // Cycle backwards (⇧⌘` prints ~)
+        (UInt32(cmdKey), ","),  // Settings… (app menu)
+        (UInt32(cmdKey), "h"),  // Hide Tiled (app menu)
+    ]
+
+    /// Whether the printed `character` with `modifiers` is one of
+    /// `systemReservedCharacterCombos`. The recorder's layout-aware half;
+    /// callers pass a single printable ASCII character, and the comparison
+    /// folds case because `charactersIgnoringModifiers` keeps Shift.
+    static func isSystemReserved(character: Character, modifiers: UInt32) -> Bool {
+        let text = character.lowercased()
+        guard text.count == 1, let lowercased = text.first else { return false }
+        return systemReservedCharacterCombos.contains {
+            $0.modifiers == modifiers && $0.character == lowercased
+        }
+    }
+
+    /// Whether macOS or the app shell already owns this combo by physical
+    /// keycode. This is the load-time guard for legacy or hand-edited
+    /// stored bindings, not the recorder's layout-aware check: a legacy
+    /// store can hold ⌘Q, but on AZERTY that combo's keycode is
+    /// `kVK_ANSI_A`, so the recorder resolves printable keys by character
+    /// instead. A disabled binding owns nothing, so it is never reserved.
     var isSystemReserved: Bool {
         guard let keyCode else { return false }
         return Self.systemReservedCombos.contains {
@@ -226,10 +280,12 @@ enum SlotPresentation {
     }
 }
 
-/// Persists per-action hotkey bindings in UserDefaults. Missing entries
-/// fall back to the factory defaults (the eleven slot keys' shared ⌥⇧ set
-/// plus the app actions' original combos), so a fresh install behaves exactly like
-/// the build where the app actions were hardcoded.
+/// Persists per-action hotkey bindings in UserDefaults. Missing entries —
+/// and stored entries for a combo macOS or the app shell owns — fall back
+/// to the factory defaults (the eleven slot keys' shared ⌥⇧ set plus the
+/// app actions' original combos), so a fresh install behaves exactly like
+/// the build where the app actions were hardcoded and a store written
+/// before reserved combos were refused can never register one.
 final class HotkeyStore {
     /// What `apply` decided.
     enum ApplyResult: Equatable {
@@ -260,9 +316,16 @@ final class HotkeyStore {
         key.defaultBinding
     }
 
+    /// The action's live binding: the stored override, or the factory
+    /// default when the entry is missing, undecodable, or system-reserved.
+    /// The reserved check is load-time sanitization, not only an `apply`
+    /// gate: a 1.5.3 store could hold ⌘Q (recorded before reserved combos
+    /// were refused), and launch must register the default, never the
+    /// reserved entry.
     func binding(for action: HotkeyAction) -> HotkeyBinding {
         guard let dict = defaults.dictionary(forKey: Self.key(for: action)),
-            let binding = HotkeyBinding(storedEntry: dict)
+            let binding = HotkeyBinding(storedEntry: dict),
+            !binding.isSystemReserved
         else { return Self.defaultBinding(for: action) }
         return binding
     }

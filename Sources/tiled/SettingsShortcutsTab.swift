@@ -397,15 +397,17 @@ final class ShortcutsTab: NSObject {
 
     /// Re-probes trust without touching recorder labels or a visible
     /// conflict line; the shell's permission poll calls this when trust
-    /// may have flipped while the window sits open.
-    func refreshPermissionState() {
+    /// may have flipped while the window sits open. `announce: false`
+    /// still updates the row and remembers the state, but speaks nothing:
+    /// the shell silences tabs that are not selected.
+    func refreshPermissionState(announce: Bool = true) {
         let trusted = isTrustedProvider?() ?? true
         permissionRow?.isHidden = trusted
         // Only a visible-state flip is announced; the first probe just
         // sets the baseline. Announcements against a non-visible element
         // are dropped by the system anyway.
-        if let previous = lastKnownTrusted, previous != trusted {
-            announce(
+        if announce, let previous = lastKnownTrusted, previous != trusted {
+            self.announce(
                 trusted
                     ? "Accessibility permission granted; tiled can see and move windows now."
                     : "Tiled can't see or move windows: Accessibility permission is off.")

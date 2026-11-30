@@ -48,6 +48,30 @@ final class WelcomeLifecycleTests: XCTestCase {
             "the row changes state with a sentence, not a silent jump")
     }
 
+    func testSilentPermissionRefreshUpdatesTheRowWithoutAnnouncing() {
+        // The shell refreshes unselected tabs silently: their rows must
+        // still be current when the user switches to them, but one trust
+        // flip may not queue one sentence per tab.
+        let tab = WelcomeTab(hotkeyStore: store)
+        var trusted = false
+        tab.isTrustedProvider = { trusted }
+        var announced: [String] = []
+        tab.onAnnouncement = { announced.append($0) }
+        let view = tab.build(size: NSSize(width: 440, height: 480))
+        tab.refreshPermissionState() // baseline: untrusted
+
+        trusted = true
+        tab.refreshPermissionState(announce: false)
+
+        XCTAssertTrue(
+            announced.isEmpty,
+            "an unselected tab's flip must update its row silently")
+        let button = findButton(titled: "Open Accessibility Settings", in: view)
+        XCTAssertTrue(
+            button?.isHiddenOrHasHiddenAncestor ?? false,
+            "silence is about speech; the row still tracks the grant")
+    }
+
     private func makeController() -> SettingsWindowController {
         SettingsWindowController(settings: settings, hotkeyStore: store)
     }

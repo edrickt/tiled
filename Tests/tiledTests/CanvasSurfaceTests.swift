@@ -19,6 +19,13 @@ final class CanvasSurfaceTests: XCTestCase {
         visibleFrame: CGRect(x: 0, y: 0, width: 1920, height: 1080),
         name: "Display 1",
         displayID: displayID)
+    private static let otherDisplayID: CGDirectDisplayID = 43
+    private static let otherScreen = ScreenInfo(
+        id: ScreenID(rawValue: 2),
+        frame: CGRect(x: 1920, y: 0, width: 1920, height: 1080),
+        visibleFrame: CGRect(x: 1920, y: 0, width: 1920, height: 1080),
+        name: "Display 2",
+        displayID: otherDisplayID)
     private static let namedSpace = SpaceID(rawValue: 101)
 
     private var gateway: FakeWindowGateway!
@@ -257,6 +264,213 @@ final class CanvasSurfaceTests: XCTestCase {
         XCTAssertTrue(
             controller.isMarkedStale(withheld),
             "the deferred restore waits for the canvas to become visible")
+    }
+
+    /// The Tile Here row's own focus resolution heals the withheld canvas:
+    /// the key captured before `focusedTarget()` no longer exists, but the
+    /// row's window is still tiled on the Space the display now names. The
+    /// action must follow the window instead of answering "no longer
+    /// tiled" about a window that never moved.
+    func testTileHereFollowsTheRowWindowWhenItsOwnHealMovesTheCanvas() {
+        let window = addFocusedWindow()
+        controller.handle(slot: .topLeft)
+        let id = controller.registeredID(for: window)!
+        XCTAssertEqual(
+            controller.canvas(for: withheld).state.slot(of: id), .topLeft,
+            "the row's window is tiled on the withheld fallback")
+        gateway.activeSpaces = [Self.displayID: Self.namedSpace]
+
+        let receipt = controller.handleTileHere(window: id)
+
+        XCTAssertEqual(receipt.canvas, named)
+        XCTAssertEqual(
+            receipt.announcement, MenuText.alreadyTiledAnnouncement(slot: .topLeft),
+            "the slot request landed on the re-keyed canvas, not the no-longer-tiled answer")
+        XCTAssertNotEqual(
+            receipt.announcement, MenuText.tileHereNoLongerTiledAnnouncement())
+        XCTAssertEqual(
+            controller.canvas(for: named).state.slot(of: id), .topLeft,
+            "the window kept its tile on the canvas the heal moved it to")
+        XCTAssertTrue(
+            controller.canvas(for: withheld).state.tiledWindows.isEmpty,
+            "no stale fallback canvas keeps a copy of the window")
+    }
+
+    /// A no-longer-tiled row must put its sentence on the answering
+    /// canvas: a same-canvas receipt is presented through the canvas
+    /// notice, so a receipt alone leaves the menu silent. The row lives on
+    /// a background display here; the focused canvas owns the answer.
+    func testANoLongerTiledRowOnABackgroundCanvasWritesTheFocusedNotice() {
+        gateway = FakeWindowGateway()
+        controller = TilingController(
+            gateway: gateway, pruneInterval: nil,
+            screens: { [Self.screen, Self.otherScreen] }, deathConfirmation: 0)
+        let leftWindow = addFocusedWindow(
+            frame: CGRect(x: 100, y: 100, width: 500, height: 400))
+        controller.handle(slot: .topLeft)
+        let rightWindow = gateway.addWindow(
+            frame: CGRect(x: 2000, y: 100, width: 500, height: 400))
+        gateway.focused = rightWindow
+        controller.handle(slot: .topLeft)
+        let rightID = controller.registeredID(for: rightWindow)!
+        let leftWithheld = TilingSpaceKey(screen: Self.screen.id, space: nil)
+        let rightWithheld = TilingSpaceKey(screen: Self.otherScreen.id, space: nil)
+        XCTAssertEqual(
+            controller.canvas(for: rightWithheld).state.slot(of: rightID), .topLeft)
+        gateway.focused = leftWindow
+        gateway.kill(rightWindow)
+
+        let receipt = controller.handleTileHere(window: rightID)
+
+        XCTAssertFalse(receipt.performed)
+        XCTAssertEqual(
+            receipt.announcement, MenuText.tileHereNoLongerTiledAnnouncement())
+        XCTAssertEqual(
+            receipt.canvas, leftWithheld,
+            "the focused canvas owns the answer, not the dead row's background canvas")
+        XCTAssertEqual(
+            controller.canvas(for: leftWithheld).notice, receipt.announcement,
+            "the focused canvas's menu notice carries the sentence")
+        XCTAssertNil(
+            controller.canvas(for: rightWithheld).notice,
+            "the dead row's old canvas does not receive the focused answer")
+    }
+
+    /// A named canvas's stored layout is content like a splitter backup:
+    /// re-keying must not replace an empty Sixths canvas, or the user's
+    /// explicit layout choice silently disappears and the fallback's
+    /// quarter occupancy lands under it. The fallback stays and its
+    /// requests keep deferring.
+    func testAReKeyNeverReplacesANamedCanvassLayoutChoice() {
+        gateway.activeSpaces = [Self.displayID: Self.namedSpace]
+        controller.handleSwitchLayout(to: .sixths)
+        controller.untileAll()
+        XCTAssertEqual(controller.canvas(for: named).state.layout, .sixths)
+        XCTAssertTrue(controller.canvas(for: named).state.occupants.isEmpty)
+
+        gateway.activeSpaces = [:]
+        let window = addFocusedWindow()
+        controller.handle(slot: .topLeft)
+        let id = controller.registeredID(for: window)!
+        gateway.activeSpaces = [Self.displayID: Self.namedSpace]
+
+        let receipt = controller.handle(slotKey: .topRight)
+
+        XCTAssertEqual(
+            controller.canvas(for: named).state.layout, .sixths,
+            "the named canvas keeps the layout the user chose")
+        XCTAssertTrue(
+            controller.canvas(for: named).state.occupants.isEmpty,
+            "the fallback's window did not overwrite the named canvas")
+        XCTAssertEqual(
+            controller.canvas(for: withheld).state.slot(of: id), .topRight,
+            "the withheld fallback keeps its window")
+        XCTAssertEqual(
+            receipt.announcement, MenuText.deferredOffSpaceAnnouncement(),
+            "the fallback's request defers rather than merging into the named canvas")
+    }
+
+    /// The same content rule for dragged splitter fractions: an empty
+    /// named canvas whose grid moved is not replaced by the withheld
+    /// fallback, and the fractions survive re-keying.
+    func testAReKeyNeverReplacesANamedCanvassSplitterPositions() {
+        gateway = FakeWindowGateway()
+        var mouseDown = true
+        controller = TilingController(
+            gateway: gateway, pruneInterval: nil,
+            scheduleDragEnd: { _ in {} }, scheduleVerify: { _ in {} },
+            screens: { [Self.screen] }, deathConfirmation: 0,
+            isMouseDown: { mouseDown })
+        gateway.activeSpaces = [Self.displayID: Self.namedSpace]
+        let window = addFocusedWindow()
+        controller.handle(slot: .topLeft)
+        let id = controller.registeredID(for: window)!
+        var echo = gateway.frame(of: window)!
+        echo.size.width -= 10
+        gateway.simulateChange(window, to: echo)
+        var dragged = gateway.frame(of: window)!
+        dragged.size.width -= 60
+        gateway.simulateChange(window, to: dragged)
+        let draggedGrid = controller.canvas(for: named).grid
+        XCTAssertNotEqual(
+            draggedGrid.columnSplit, 0.5, accuracy: 0.001,
+            "the drag moved the named canvas's splitter")
+        mouseDown = false
+        controller.untile(window: id)
+        XCTAssertTrue(controller.canvas(for: named).state.occupants.isEmpty)
+        XCTAssertTrue(
+            controller.canvas(for: named).undoStack.isEmpty,
+            "the canvas holds only its grid, so the content rule is what protects it")
+
+        gateway.activeSpaces = [:]
+        let withheldWindow = addFocusedWindow()
+        controller.handle(slot: .topLeft)
+        let withheldID = controller.registeredID(for: withheldWindow)!
+        gateway.activeSpaces = [Self.displayID: Self.namedSpace]
+
+        let receipt = controller.handle(slotKey: .topRight)
+
+        XCTAssertEqual(
+            controller.canvas(for: named).grid, draggedGrid,
+            "the named canvas's splitter positions survive")
+        XCTAssertTrue(
+            controller.canvas(for: named).state.occupants.isEmpty,
+            "the fallback's window did not overwrite the named canvas")
+        XCTAssertEqual(
+            controller.canvas(for: withheld).state.slot(of: withheldID), .topRight,
+            "the withheld fallback keeps its window")
+        XCTAssertEqual(
+            receipt.announcement, MenuText.deferredOffSpaceAnnouncement())
+    }
+
+    /// A chapter pushed while the Space was withheld is tagged with the
+    /// fallback key. Heal moves the chapter to the named canvas; if the
+    /// tags stayed behind, undo would re-create the withheld canvas,
+    /// defer its writes forever, and still claim the evicted window
+    /// returned.
+    func testAHealRetagsUndoChaptersSoUndoLandsOnTheNamedCanvas() {
+        let evicted = addFocusedWindow(
+            frame: CGRect(x: 100, y: 100, width: 500, height: 400))
+        controller.handle(slot: .topLeft)
+        let requester = addFocusedWindow(
+            frame: CGRect(x: 900, y: 100, width: 500, height: 400))
+        controller.handle(slot: .topLeft)
+        let requesterID = controller.registeredID(for: requester)!
+        XCTAssertEqual(
+            controller.canvas(for: withheld).state.occupant(of: .topLeft), requesterID)
+        XCTAssertEqual(
+            controller.canvas(for: withheld).undoStack.count, 1,
+            "the eviction pushed a chapter tagged with the withheld canvas")
+
+        gateway.activeSpaces = [Self.displayID: Self.namedSpace]
+        controller.handle(slotKey: .topRight)
+
+        XCTAssertEqual(
+            controller.canvas(for: named).state.slot(of: requesterID), .topRight,
+            "the heal moved the requester and its chapter to the named canvas")
+        XCTAssertEqual(controller.canvas(for: named).undoStack.count, 1)
+
+        let receipt = controller.undoAction()
+
+        let evictedID = controller.registeredID(for: evicted)
+        XCTAssertNotNil(evictedID, "undo re-observed the evicted window")
+        XCTAssertEqual(
+            controller.canvas(for: named).state.occupant(of: .topLeft), evictedID,
+            "the evicted window returned on the named canvas")
+        XCTAssertEqual(
+            gateway.frame(of: evicted),
+            GridLayout().rect(for: .topLeft, in: Self.screen.visibleFrame),
+            "the restore write landed on screen instead of deferring")
+        XCTAssertTrue(
+            controller.canvas(for: withheld).state.tiledWindows.isEmpty,
+            "undo did not re-create the withheld canvas")
+        XCTAssertEqual(receipt.canvas, named)
+        XCTAssertEqual(
+            receipt.announcement, MenuText.undoAnnouncement(),
+            "the receipt's restore claim matches the landed write")
+        XCTAssertEqual(
+            receipt.notice, controller.canvas(for: named).notice,
+            "the undo notice is written on the canvas that performed it")
     }
 
     /// Fires the controller's display-change observer and waits for it,
