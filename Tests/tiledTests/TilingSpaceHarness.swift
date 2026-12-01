@@ -21,6 +21,11 @@ final class TilingSpaceHarness {
     /// placement, reflow, and expand derives its target from this rect,
     /// never a live `NSScreen`.
     var bounds = CGRect(x: 0, y: 0, width: 1600, height: 1200)
+    /// The Features reflow switch this harness's contexts carry. Tests
+    /// flip it before an action; the default is the shipped behavior.
+    var reflowEnabled = true
+    /// Which flank wins when both could grow.
+    var reflowDirection: ReflowDirection = .rightmost
     /// Ids the write policy armed an echo expectation for, in order: lets
     /// a test pin that a restore participates in echo handling (and that
     /// a deferred or no-op one arms nothing).
@@ -76,6 +81,8 @@ final class TilingSpaceHarness {
             gateway: gateway,
             frameWriter: writer,
             tracker: tracker,
+            reflowEnabled: reflowEnabled,
+            reflowDirection: reflowDirection,
             space: .displayless,
             allocateID: { [weak self] _ in
                 guard let self else { return 0 }

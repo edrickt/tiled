@@ -215,15 +215,25 @@ final class FakeWindowGateway: WindowGateway {
     /// Title-bar double-click subscriptions issued, in order. Lets tests
     /// pin that a trust grant re-subscribes the gesture.
     private(set) var titleBarDoubleClickSubscriptions = 0
+    /// The Features switch as the fake last received it. A disabled fake
+    /// still remembers a handler (the controller realizes the subscription
+    /// at launch), but delivers nothing, mirroring the live adapter's
+    /// pass-through.
+    private(set) var titleBarDoubleClicksEnabled = true
 
     func observeTitleBarDoubleClicks(_ onDoubleClick: @escaping (WindowHandle) -> Void) {
         titleBarDoubleClickSubscriptions += 1
         titleBarDoubleClickHandler = onDoubleClick
     }
 
+    func setTitleBarDoubleClicksEnabled(_ enabled: Bool) {
+        titleBarDoubleClicksEnabled = enabled
+    }
+
     /// Test control: simulates the tap resolving a title-bar double-click
     /// to `handle`, exactly as the live adapter delivers the gesture.
     func simulateTitleBarDoubleClick(on handle: WindowHandle) {
+        guard titleBarDoubleClicksEnabled else { return }
         titleBarDoubleClickHandler?(handle)
     }
 

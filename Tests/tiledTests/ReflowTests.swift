@@ -73,6 +73,21 @@ final class ReflowTests: XCTestCase {
             [c: .sixthsRightTwoThirds])
     }
 
+    func testLeftFlankPreferredWhenTheFeatureChoosesLeftmost() {
+        // The same board as the right-flank case, with the Features
+        // preference flipped: the left third wins the freed middle.
+        var state = TilingState(layout: .sixths)
+        state.commit(window: a, into: .sixthLeft)
+        state.commit(window: b, into: .sixthMiddle)
+        state.commit(window: c, into: .sixthRight)
+        state.remove(window: b)
+        XCTAssertEqual(
+            state.reflow(
+                freed: Slot.sixthMiddle.cells, excluding: [b],
+                direction: .leftmost),
+            [a: .sixthsLeftTwoThirds])
+    }
+
     func testMoveFreesVacatedCellsToTheRightNeighbor() {
         // Middle and right thirds; the middle third window moves to the
         // free bottom-left sixth. Its vacated cells flow right: the right
@@ -798,5 +813,42 @@ extension ReflowTests {
             gateway.frame(of: b), expandedFrame,
             "the expanded survivor keeps covering the layout")
         XCTAssertTrue(canvas.state.slot(of: 1) == nil)
+    }
+
+    /// Reflow off stops only neighbour growth: a tiled window moving to a
+    /// free tile still vacates its old cells, but the survivor stays in its
+    /// slot and the vacated cells remain empty.
+    func testReflowOffLeavesVacatedCellsEmptyAndTheSurvivorInItsSlot() {
+        let off = ControllerHarness(
+            screens: [Self.screen], deathConfirmation: 0,
+            features: FeaturePolicy(reflowEnabled: { false }))
+        let topLeft = off.gateway.addWindow(
+            frame: CGRect(x: 0, y: 0, width: 800, height: 600))
+        off.gateway.focused = topLeft
+        off.controller.handle(slot: .sixthTopLeft)
+        let bottomLeft = off.gateway.addWindow(
+            frame: CGRect(x: 0, y: 600, width: 800, height: 600))
+        off.gateway.focused = bottomLeft
+        off.controller.handle(slot: .sixthBottomLeft)
+
+        // The top-left window moves to the free top-right sixth: the
+        // top-left cells become a hole, and the bottom-left survivor could
+        // grow up into it when reflow is on.
+        off.gateway.focused = topLeft
+        off.controller.handle(slot: .sixthTopRight)
+
+        XCTAssertEqual(
+            off.canvas.state.slot(of: 1), .sixthTopRight,
+            "the mover landed on the free sixth")
+        XCTAssertNil(
+            off.canvas.state.occupant(of: .sixthTopLeft),
+            "and vacated the top-left sixth")
+        XCTAssertEqual(
+            off.canvas.state.slot(of: 2), .sixthBottomLeft,
+            "the survivor does not grow into the vacated cells")
+        XCTAssertEqual(
+            off.gateway.frame(of: bottomLeft),
+            GridLayout().rect(for: .sixthBottomLeft, in: Self.screen.visibleFrame),
+            "and its frame stayed on the bottom-left tile")
     }
 }

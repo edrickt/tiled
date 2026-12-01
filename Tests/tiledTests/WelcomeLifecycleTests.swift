@@ -110,7 +110,7 @@ final class WelcomeLifecycleTests: XCTestCase {
         let content = try XCTUnwrap(controller.window?.contentView)
 
         XCTAssertEqual(
-            tabIdentifiers(in: content), ["welcome", "general", "shortcuts"])
+            tabIdentifiers(in: content), ["welcome", "general", "features", "shortcuts"])
         XCTAssertEqual(selectedIdentifier(in: content), "welcome")
     }
 

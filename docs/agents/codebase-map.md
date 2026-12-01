@@ -1,6 +1,6 @@
 # tiled codebase map
 
-Verified against `e5bb550` (2026-11-12). Native macOS window manager: a SwiftPM executable (`main.swift` -> `AppDelegate`) that tiles windows into quarters or sixths with global hotkeys; the abstraction to learn first is the canvas (`TilingSpace`), one display's one Mission Control Space, driven by `TilingController` through the `WindowGateway` seam.
+Verified against `bc467d7` plus the uncommitted Features-tab change (2026-12-01). Native macOS window manager: a SwiftPM executable (`main.swift` -> `AppDelegate`) that tiles windows into quarters or sixths with global hotkeys; the abstraction to learn first is the canvas (`TilingSpace`), one display's one Mission Control Space, driven by `TilingController` through the `WindowGateway` seam.
 
 Maintenance: after adding, moving, or deleting a source file, update the File index and bump `Verified against` to the commit you checked.
 
@@ -26,7 +26,7 @@ Maintenance: after adding, moving, or deleting a source file, update the File in
 | Identity bookkeeping | `Sources/tiled/CanvasDirectory.swift`, `Sources/tiled/WindowRegister.swift`, `Sources/tiled/DisplaySpace.swift` | canvas table, stale marks, handle ids, death clock, display plus Space keys | display, Space, or handle bugs |
 | Hotkeys | `Sources/tiled/HotkeyAction.swift`, `HotkeyBinding.swift`, `HotkeyService.swift`, `HotkeyActionRouter.swift`, `CarbonHotkeyEventRouter.swift`, `HotkeyRecorder.swift`, `ShortcutPark.swift` | Carbon registration, action routing, persisted bindings, recorder parsing, parked combos | remapping, registration, conflicts |
 | Menu and status | `Sources/tiled/MenuModel.swift`, `MenuReads.swift`, `MenuText.swift`, `MenuBarPresenter.swift`, `StatusIcon.swift`, `StatusIconRenderer.swift` | menu structure, scoped reads, strings, NSMenu construction, glyph | menu rows, wording, glyph |
-| Settings UI | `Sources/tiled/SettingsWindowController.swift`, `SettingsWelcomeTab.swift`, `SettingsGeneralTab.swift`, `SettingsShortcutsTab.swift`, `RecorderButton.swift`, `SlotPreviewView.swift` | settings shell, three tabs, recorder button, slot preview | settings or shortcut-editor changes |
+| Settings UI | `Sources/tiled/SettingsWindowController.swift`, `SettingsWelcomeTab.swift`, `SettingsGeneralTab.swift`, `SettingsFeaturesTab.swift`, `SettingsShortcutsTab.swift`, `RecorderButton.swift`, `SlotPreviewView.swift` | settings shell, four tabs, recorder button, slot preview | settings or shortcut-editor changes |
 
 ## Where things live
 
@@ -46,11 +46,11 @@ Maintenance: after adding, moving, or deleting a source file, update the File in
 | Binding persistence and defaults | `Sources/tiled/HotkeyBinding.swift:6`, `Sources/tiled/HotkeyBinding.swift:195` (`HotkeyStore`), `Sources/tiled/ShortcutPark.swift:74` |
 | Menu structure, reads, strings | `Sources/tiled/MenuModel.swift:6`, `Sources/tiled/MenuReads.swift:13`, `Sources/tiled/MenuText.swift:5` |
 | Status item and glyph | `Sources/tiled/MenuBarPresenter.swift:21`, `Sources/tiled/StatusIcon.swift:13`, `Sources/tiled/StatusIconRenderer.swift:7` |
-| Settings window and tabs | `Sources/tiled/SettingsWindowController.swift:7`, `Sources/tiled/SettingsShortcutsTab.swift:45`, `Sources/tiled/SettingsGeneralTab.swift:42`, `Sources/tiled/SettingsWelcomeTab.swift:7` |
+| Settings window and tabs | `Sources/tiled/SettingsWindowController.swift:7`, `Sources/tiled/SettingsShortcutsTab.swift:45`, `Sources/tiled/SettingsGeneralTab.swift:42`, `Sources/tiled/SettingsFeaturesTab.swift:5`, `Sources/tiled/SettingsWelcomeTab.swift:7` |
 | Shortcut recorder UI | `Sources/tiled/RecorderButton.swift:11`, `Sources/tiled/HotkeyRecorder.swift:12`, `Sources/tiled/SlotPreviewView.swift:11` |
 | Launch and permission flow | `Sources/tiled/AppDelegate.swift:3`, `Sources/tiled/AppLaunchPlan.swift:5`, `Sources/tiled/PermissionWindowController.swift:12` |
 | Receipts and notices | `Sources/tiled/ActionReceipt.swift:8`, `Sources/tiled/NoticePresentation.swift:6`, `Sources/tiled/ShortcutNotice.swift:10` |
-| App settings defaults | `Sources/tiled/AppSettings.swift:5` |
+| App settings defaults | `Sources/tiled/AppSettings.swift:5`, `Sources/tiled/FeaturePolicy.swift:1` |
 | Focus memo and activation helper | `Sources/tiled/FocusMemo.swift:9`, `Sources/tiled/NSApplication+Activate.swift` |
 
 ## Task recipes
@@ -69,18 +69,22 @@ Maintenance: after adding, moving, or deleting a source file, update the File in
 
 **Change the settings window or shortcut editor.** Read `Sources/tiled/SettingsWindowController.swift` (shell and tab ownership) plus the one tab file, and `Sources/tiled/RecorderButton.swift` plus `Sources/tiled/SlotPreviewView.swift` for the editor controls. Test with `swift test --filter SettingsShortcutsRebuildTests`, then `make check`.
 
+**Add or change a Features switch.** Read `Sources/tiled/AppSettings.swift` (persistence and defaults), `Sources/tiled/FeaturePolicy.swift` (live reads), and `Sources/tiled/SettingsFeaturesTab.swift` (row and action). Gate the behavior where it is decided — reflow in `TilingSpace`, drag-out/resizing in `DragTracker`, the title-bar tap in `LiveWindowGateway`, default layout in `CanvasDirectory` — and wire the production policy in `AppDelegate`. Test with `swift test --filter SettingsFeaturesTabTests` plus the owning engine suite, then `make check`.
+
+**Change the settings window or shortcut editor.** Read `Sources/tiled/SettingsWindowController.swift` (shell and tab ownership) plus the one tab file, and `Sources/tiled/RecorderButton.swift` plus `Sources/tiled/SlotPreviewView.swift` for the editor controls. Test with `swift test --filter SettingsShortcutsRebuildTests`, then `make check`.
+
 **Run the pre-release verification layers.** Read `docs/developing.md` first, then run `scripts/doctor.sh`, `scripts/run-repro.sh` (needs a GUI session and Accessibility), `make exhaustive`, and `make mutation`.
 
 ## Tests
 
-Suites live in `Tests/tiledTests/` (80 files, 1268 tests on the current tree). The hermetic suite needs no AX grant, no display, and no runloop; it drives the engine through `FakeWindowGateway.swift`, `TilingSpaceHarness.swift`, and `ControllerHarness.swift`, with `LiveGatewayFakes.swift` covering the live adapter's hermetic seam.
+Suites live in `Tests/tiledTests/` (81 files, 1293 tests on the current tree). The hermetic suite needs no AX grant, no display, and no runloop; it drives the engine through `FakeWindowGateway.swift`, `TilingSpaceHarness.swift`, and `ControllerHarness.swift`, with `LiveGatewayFakes.swift` covering the live adapter's hermetic seam.
 
 | Layer | Suites |
 |---|---|
 | Canvas engine | `TilingSpaceTests`, `TilingStateTests`, `GridLayoutTests`, `MatrixCrossCheckTests`, `ReflowTests`, `UndoIntegrityTests`, `ExpandToggleTests` |
 | Coordinator | `ControllerGatewayTests`, `ControllerBulkOperationTests`, `CanvasDirectoryTests`, `CanvasSurfaceTests`, `WindowRegisterTests`, `WindowBirthTests`, `ReassertPlanTests` |
 | AX seam | `AXLivenessTests`, `AXWriteTests`, `AXConversionTests`, `AXFocusFallbackTests`, `LiveGatewayWiringTests`, `LiveGatewayMappingTests`, `FakeGatewayFidelityTests`, `HandleIdentityTests`, `ObservationRegistryTests`, `FrameWriterTests` |
-| Hotkeys and settings | `HotkeyServiceTests`, `HotkeyBindingTests`, `HotkeyRecorderTests`, `ShortcutParkTests`, `Shortcuts*Tests`, `SettingsShortcutsRebuildTests`, `RecorderButton*Tests` |
+| Hotkeys and settings | `HotkeyServiceTests`, `HotkeyBindingTests`, `HotkeyRecorderTests`, `ShortcutParkTests`, `Shortcuts*Tests`, `SettingsShortcutsRebuildTests`, `SettingsFeaturesTabTests`, `RecorderButton*Tests` |
 | Menu and status | `MenuModelTests`, `MenuReadsTests`, `MenuTextTests`, `MenuBarCharacterizationTests`, `StatusIconTests`, `SlotPreviewRenderingTests` |
 | Displays and Spaces | `DisplayIdentityTests`, `PerMonitorTests`, `ScreenOwnershipTests`, `SpaceIndependenceTests`, `LidSleepWakeTests` |
 
@@ -114,12 +118,12 @@ Suites live in `Tests/tiledTests/` (80 files, 1268 tests on the current tree). T
 
 ## File index
 
-`Sources/tiled/` (42 files, flat target):
+`Sources/tiled/` (44 files, flat target):
 
 - `ActionReceipt.swift`: one action's user-visible verdict, canvas, notice, and spoken line.
 - `AppDelegate.swift`: AppKit lifecycle: launch plan, hotkey service, menu bar, settings and permission windows, action selectors.
 - `AppLaunchPlan.swift`: pure launch decision: start now or wait for permission, which settings window opens.
-- `AppSettings.swift`: UserDefaults-backed app settings (hidden icon, welcome dismissed).
+- `AppSettings.swift`: UserDefaults-backed app settings (hidden icon, welcome dismissed, feature switches).
 - `CanvasDirectory.swift`: canvas table, display plus Space resolution, visibility, stale marks, cursor and focus canvas.
 - `CarbonHotkeyEventRouter.swift`: process-wide Carbon event handler; parses the hotkey id and hops to the main queue.
 - `DisplaySpace.swift`: `ScreenID`, `SpaceID`, `TilingSpaceKey`, and `ScreenInfo` identity types.
@@ -127,6 +131,7 @@ Suites live in `Tests/tiledTests/` (80 files, 1268 tests on the current tree). T
 - `ExpandToggleState.swift`: what the focused window's expand toggle means right now.
 - `FocusMemo.swift`: short-lived focused-window memo for one menu pass.
 - `FrameWriter.swift`: the one frame-write policy: skip, defer off-Space, echo, converge.
+- `FeaturePolicy.swift`: live closures for the Features switches, read at each action.
 - `HotkeyAction.swift`: hotkey action identity (slot keys plus app actions) and conflict helpers.
 - `HotkeyActionRouter.swift`: exhaustive action-to-performer routing plus the live `AppHotkeyPerformer`.
 - `HotkeyBinding.swift`: binding value, stored form, labels, and `HotkeyStore` persistence and defaults.
@@ -142,10 +147,11 @@ Suites live in `Tests/tiledTests/` (80 files, 1268 tests on the current tree). T
 - `NoticePresentation.swift`: sticky menu notice bound to focus and generation; present, clear, overlay.
 - `PermissionWindowController.swift`: launch Accessibility explainer window.
 - `RecorderButton.swift`: one shortcut recorder button: arm, capture, label states.
+- `SettingsFeaturesTab.swift`: Features tab: gesture, reflow, and default-layout switches.
 - `SettingsGeneralTab.swift`: General tab: launch-at-login presentation and rows.
 - `SettingsShortcutsTab.swift`: Shortcuts tab: sections, rows, bulk enable and disable, reset, conflicts.
 - `SettingsWelcomeTab.swift`: first-run Welcome tab: one demonstration, trust and failure guidance.
-- `SettingsWindowController.swift`: settings shell: three tabs, selection, rebuild, initial focus.
+- `SettingsWindowController.swift`: settings shell: four tabs, selection, rebuild, initial focus.
 - `ShortcutNotice.swift`: Shortcuts tab's single live-region notice with fixed precedence.
 - `ShortcutPark.swift`: parked combos and reset backups in UserDefaults; bulk restore plans.
 - `SlotKey.swift`: the eleven physical slot keys, their keycodes, and the persisted storage namespace.

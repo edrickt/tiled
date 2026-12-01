@@ -88,6 +88,12 @@ protocol WindowGateway: AnyObject {
     /// double-click-title-bar action never runs, and hands over the window.
     /// The fake exposes `simulateTitleBarDoubleClick(on:)` for tests.
     func observeTitleBarDoubleClicks(_ onDoubleClick: @escaping (WindowHandle) -> Void)
+    /// Enables or disables the title-bar double-click gesture at runtime.
+    /// The live adapter removes its event tap when disabled, so clicks pass
+    /// through and the app/macOS double-click action runs; enabling installs
+    /// the tap again when a handler is already subscribed. The Expand hotkey
+    /// is a separate action and is unaffected.
+    func setTitleBarDoubleClicksEnabled(_ enabled: Bool)
     /// Brings the window forward without disturbing layout.
     func focus(_ handle: WindowHandle)
     /// Raises the window above its siblings without focusing it: the

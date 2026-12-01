@@ -74,8 +74,8 @@
  [
   "Layout.swift",
   "reflow tie-break prefers LEFT (spec: rightmost wins)",
-  "return left.columns.upperBound < right.columns.upperBound",
-  "return left.columns.upperBound > right.columns.upperBound"
+  "            if left.columns.upperBound != right.columns.upperBound {\n                return left.columns.upperBound > right.columns.upperBound\n            }",
+  "            if left.columns.upperBound != right.columns.upperBound {\n                return left.columns.upperBound < right.columns.upperBound\n            }"
  ],
  [
   "Layout.swift",
@@ -482,8 +482,8 @@
  [
   "TilingController.swift",
   "resize reassert downgraded to a grid reassert (clamp not reconciled)",
-  "            reassert(\n                id,\n                source: .resize(dragged: id, achieved: achieved))",
-  "            reassert(id, source: .grid)"
+  "                ? .resize(dragged: id, achieved: achieved)\n                : .grid",
+  "                ? .grid\n                : .grid"
  ],
  [
   "LiveWindowGateway.swift",
@@ -638,8 +638,8 @@
  [
   "TilingController.swift",
   "undo reconciles a canvas that already shows the chapter's layout (untiles bystanders)",
-  "            let current = directory.storedCanvas(for: destination)?.state.layout ?? .fresh\n            guard current != groupLayout else { continue }",
-  "            let current = directory.storedCanvas(for: destination)?.state.layout ?? .fresh\n            guard true else { continue }"
+  "            let current = canvas(for: destination).state.layout\n            guard current != groupLayout else { continue }",
+  "            let current = canvas(for: destination).state.layout\n            guard true else { continue }"
  ],
  [
   "TilingController.swift",
@@ -1040,8 +1040,8 @@
  [
   "TilingController.swift",
   "switch key targets the layout already shown",
-  "        let target = (directory.storedCanvas(for: space)?.state.layout ?? .fresh).other",
-  "        let target = (directory.storedCanvas(for: space)?.state.layout ?? .fresh)"
+  "        let target = canvas(for: space).state.layout.other",
+  "        let target = canvas(for: space).state.layout"
  ],
  [
   "TilingSpace.swift",

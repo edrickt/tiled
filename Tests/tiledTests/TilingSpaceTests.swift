@@ -2245,6 +2245,26 @@ final class TilingSpaceTests: XCTestCase {
         XCTAssertEqual(space.expandToggleState(of: a), .expands)
     }
 
+    /// An untouched canvas born in the configured default has no layout
+    /// choice to preserve; one switched away from it does, even while the
+    /// board is empty.
+    func testHoldsNothingTreatsTheConfiguredDefaultLayoutAsNoChoice() {
+        var canvas = TilingSpace()
+        canvas.state.setLayout(.sixths)
+
+        XCTAssertTrue(
+            canvas.holdsNothing(defaultLayout: .sixths),
+            "the default is not a user choice")
+        XCTAssertFalse(
+            canvas.holdsNothing(defaultLayout: .quarters),
+            "a non-default layout is content")
+
+        canvas.state.setLayout(.quarters)
+        XCTAssertFalse(
+            canvas.holdsNothing(defaultLayout: .sixths),
+            "an explicit switch away from the default is still content")
+    }
+
     /// Structural health after any transition: no ghosts, at most one
     /// layout on screen, no cell double-booked, layout agrees.
     private func assertHealthy(

@@ -23,6 +23,10 @@ final class CanvasDirectory {
     private let focusedWindow: () -> WindowHandle?
     private let frameOf: (WindowHandle) -> CGRect?
     private let preTileFrameOf: (WindowHandle) -> CGRect?
+    /// The layout a canvas adopts when first established. Read live so a
+    /// Features change reaches canvases created after it without a
+    /// directory rebuild; canvases already in the table keep their own.
+    private let defaultLayout: () -> LayoutKind
     /// Drops the production display memo before a canvas mutation reads
     /// the screen list. A Dock or menu-bar change can post no display
     /// notification, so the memoized provider must be refreshed at action
@@ -56,7 +60,8 @@ final class CanvasDirectory {
         focusedWindow: @escaping () -> WindowHandle?,
         frameOf: @escaping (WindowHandle) -> CGRect?,
         preTileFrameOf: @escaping (WindowHandle) -> CGRect?,
-        refreshScreens: @escaping () -> Void = {}
+        refreshScreens: @escaping () -> Void = {},
+        defaultLayout: @escaping () -> LayoutKind = { .fresh }
     ) {
         self.screens = screens
         self.activeSpace = activeSpace
@@ -64,6 +69,7 @@ final class CanvasDirectory {
         self.frameOf = frameOf
         self.preTileFrameOf = preTileFrameOf
         self.refreshScreens = refreshScreens
+        self.defaultLayout = defaultLayout
     }
 
     // MARK: Canvas table
@@ -73,7 +79,7 @@ final class CanvasDirectory {
     /// `modifyCanvas` for a canvas that must already exist); anything
     /// written into the returned value is discarded.
     func canvas(for space: TilingSpaceKey) -> TilingSpace {
-        spaces[space] ?? TilingSpace()
+        spaces[space] ?? makeCanvas()
     }
 
     func storedCanvas(for space: TilingSpaceKey) -> TilingSpace? {
@@ -212,7 +218,9 @@ final class CanvasDirectory {
         // be a silent loss. Two populated canvases would have to merge
         // occupancy, and a stale canvas the manage list can still untile is
         // the better failure.
-        if let existing = spaces[named], !existing.holdsNothing {
+        if let existing = spaces[named], !existing.holdsNothing(
+            defaultLayout: defaultLayout())
+        {
             return key
         }
         canvas.undoStack = canvas.undoStack.map { chapter in
@@ -495,8 +503,17 @@ final class CanvasDirectory {
     /// A brand-new canvas with its visible frame resolved from its own
     /// display. Existing canvases keep their frame until a refresh event.
     private func establishedCanvas(for space: TilingSpaceKey) -> TilingSpace {
-        var canvas = TilingSpace()
+        var canvas = makeCanvas()
         canvas.visibleFrame = visibleFrame(for: space)
+        return canvas
+    }
+
+    /// A canvas that has not adopted anything yet: the stored default
+    /// layout, no geometry beyond the caller's resolution. `setLayout` is
+    /// safe here because the board is empty by construction.
+    private func makeCanvas() -> TilingSpace {
+        var canvas = TilingSpace()
+        canvas.state.setLayout(defaultLayout())
         return canvas
     }
 

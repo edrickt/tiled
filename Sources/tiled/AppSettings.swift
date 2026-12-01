@@ -6,9 +6,24 @@ final class AppSettings {
     private let defaults: UserDefaults
     private static let hideIconKey = "hideMenuBarIcon"
     private static let welcomeKey = "didDismissWelcome"
+    private static let titleBarDoubleClickKey = "titleBarDoubleClickExpand"
+    private static let reflowKey = "reflowEnabled"
+    private static let reflowDirectionKey = "reflowDirection"
+    private static let dragOutKey = "dragOutEnabled"
+    private static let edgeResizeKey = "edgeResizeEnabled"
+    private static let defaultLayoutKey = "defaultLayout"
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+    }
+
+    /// An on-by-default flag cannot use `bool(forKey:)` alone: an absent
+    /// key reads false, which would silently turn every new feature off
+    /// on an install that never visited the tab.
+    private func flag(_ key: String, defaultValue: Bool) -> Bool {
+        defaults.object(forKey: key) == nil
+            ? defaultValue
+            : defaults.bool(forKey: key)
     }
 
     /// When true the status item is removed; a fresh launch auto-opens
@@ -22,5 +37,59 @@ final class AppSettings {
     var didDismissWelcome: Bool {
         get { defaults.bool(forKey: Self.welcomeKey) }
         set { defaults.set(newValue, forKey: Self.welcomeKey) }
+    }
+
+    /// Whether a title-bar double-click runs Tiled's expand toggle and
+    /// consumes the click. Off hands the gesture back to the app and
+    /// macOS; the Expand hotkey is unaffected.
+    var titleBarDoubleClickExpand: Bool {
+        get { flag(Self.titleBarDoubleClickKey, defaultValue: true) }
+        set { defaults.set(newValue, forKey: Self.titleBarDoubleClickKey) }
+    }
+
+    /// Whether freed cells grow a neighbouring survivor. Off leaves the
+    /// cells empty; eviction and re-house rules are unchanged.
+    var reflowEnabled: Bool {
+        get { flag(Self.reflowKey, defaultValue: true) }
+        set { defaults.set(newValue, forKey: Self.reflowKey) }
+    }
+
+    /// Which mergeable survivor wins when both flanks could grow into the
+    /// freed cells. An unknown persisted value falls back to today's
+    /// rightmost rule.
+    var reflowDirection: ReflowDirection {
+        get {
+            guard let raw = defaults.string(forKey: Self.reflowDirectionKey)
+            else { return .rightmost }
+            return ReflowDirection(rawValue: raw) ?? .rightmost
+        }
+        set { defaults.set(newValue.rawValue, forKey: Self.reflowDirectionKey) }
+    }
+
+    /// Whether a title-bar drag past the untile distance releases the
+    /// slot. Off snaps every title-bar drag back into its slot.
+    var dragOutEnabled: Bool {
+        get { flag(Self.dragOutKey, defaultValue: true) }
+        set { defaults.set(newValue, forKey: Self.dragOutKey) }
+    }
+
+    /// Whether dragging a shared edge moves the splitters. Off still
+    /// reasserts on release, so the stored splits win and the dragged
+    /// window snaps back.
+    var edgeResizeEnabled: Bool {
+        get { flag(Self.edgeResizeKey, defaultValue: true) }
+        set { defaults.set(newValue, forKey: Self.edgeResizeKey) }
+    }
+
+    /// The layout a canvas adopts when it is established. Existing
+    /// canvases keep their stored layout; the next launch clears the
+    /// in-memory canvas table, so every canvas starts here again.
+    var defaultLayout: LayoutKind {
+        get {
+            guard let raw = defaults.string(forKey: Self.defaultLayoutKey)
+            else { return .fresh }
+            return LayoutKind(rawValue: raw) ?? .fresh
+        }
+        set { defaults.set(newValue.rawValue, forKey: Self.defaultLayoutKey) }
     }
 }

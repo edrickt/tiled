@@ -55,6 +55,37 @@ final class LayoutSwitchTests: XCTestCase {
         XCTAssertTrue(canvas.undoStack.isEmpty)
     }
 
+    /// The Features default seeds an unestablished canvas, and the switch
+    /// still targets the other layout: with Sixths as the default, the
+    /// first switch goes to Quarters.
+    func testFreshCanvasUsesTheConfiguredDefaultAsTheSwitchSource() {
+        let sixths = ControllerHarness(
+            screens: [Self.main], deathConfirmation: 0,
+            features: FeaturePolicy(defaultLayout: { .sixths }),
+            isMouseDown: { true })
+
+        let receipt = sixths.controller.handleSwitchLayout()
+
+        XCTAssertEqual(sixths.canvas.state.layout, .quarters)
+        XCTAssertEqual(receipt.announcement, "Switched to Quarters.")
+    }
+
+    /// A sixths-only slot key is inert in Quarters but a normal request in
+    /// Sixths: with the default set to Sixths, an unfocused canvas answers
+    /// "no focused window" rather than naming the other layout.
+    func testSlotKeyOnAnUnestablishedCanvasReadsTheConfiguredDefault() {
+        let sixths = ControllerHarness(
+            screens: [Self.main], deathConfirmation: 0,
+            features: FeaturePolicy(defaultLayout: { .sixths }),
+            isMouseDown: { true })
+
+        let receipt = sixths.controller.handle(slotKey: Slot.sixthMiddle.key)
+
+        XCTAssertEqual(
+            receipt.announcement, MenuText.noFocusedWindowAnnouncement())
+        XCTAssertEqual(sixths.canvas.state.layout, .sixths)
+    }
+
     func testSwitchUntilesEveryOccupantAndKeepsTheGridFractions() {
         let first = harness.addFocusedWindow()
         tileQuarter(.topLeft)

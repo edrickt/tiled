@@ -6,7 +6,7 @@
 
 Native macOS window tiling with global hotkeys. It covers quarters, sixths, and live edge resizing.
 
-**1.5.5 · macOS 13+ · Apple Silicon + Intel · MIT**
+**1.6.0 · macOS 13+ · Apple Silicon + Intel · MIT**
 
 [![Release](https://img.shields.io/github/v/release/edrickt/tiled)](https://github.com/edrickt/tiled/releases/latest) ![macOS 13+](https://img.shields.io/badge/macOS-13%2B-blue) ![License: MIT](https://img.shields.io/badge/License-MIT-green)
 
@@ -19,6 +19,9 @@ Native macOS window tiling with global hotkeys. It covers quarters, sixths, and 
 - Live shared-edge resizing with per-column splitters
 - Independent canvases per display and per Mission Control Space
 - Remappable shortcuts with visible conflict and registration states
+- A Features tab that turns the title-bar expand gesture, reflow and its
+  preferred side, drag-out, shared-edge resizing, and the default layout on
+  or off
 - Undo for displacements, plus expand (`⌥⇧⏎` or a title-bar
   double-click), evict, and splitter reset
 
@@ -61,7 +64,7 @@ and dead combos.
 
 ```bash
 swift build            # debug build
-make check             # unit suite (1268 tests) and the published count
+make check             # unit suite (1293 tests) and the published count
 make app               # release build bundled as build/Tiled.app
 ```
 

@@ -8,12 +8,14 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     enum Tab: Int {
         case welcome
         case general
+        case features
         case shortcuts
     }
 
     private let settings: AppSettings
     private let welcomeTab: WelcomeTab
     private let generalTab: GeneralTab
+    private let featuresTab: FeaturesTab
     private let shortcutsTab: ShortcutsTab
     private var tabView: NSTabView!
 
@@ -40,6 +42,10 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     /// Called after any binding change so the delegate can re-register
     /// hotkeys and refresh the menu.
     var onHotkeysChange: (() -> Void)?
+    /// Called after any Features switch changes so the delegate can push
+    /// the live title-bar setting to the gateway. Reflow, drag-out, edge
+    /// resizing, and the default layout are read live at their next use.
+    var onFeaturesChange: (() -> Void)?
     /// Actions whose global hotkey lost registration (owned by another
     /// app), forwarded to the Shortcuts tab so a cross-app failure
     /// surfaces beside the recorder that accepted the combo, and to
@@ -92,6 +98,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         self.settings = settings
         self.welcomeTab = WelcomeTab(hotkeyStore: hotkeyStore)
         self.generalTab = GeneralTab(settings: settings)
+        self.featuresTab = FeaturesTab(settings: settings)
         // The Shortcuts tab persists its collapsed sections and shortcut
         // park here. Forward the caller's suite so tests never write the
         // xctest host's standard domain.
@@ -103,6 +110,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         welcomeTab.onDismiss = { [weak self] in self?.dismissWelcome() }
         generalTab.onHideIconChange = { [weak self] in self?.onHideIconChange?($0) }
         generalTab.onShowGuide = { [weak self] in self?.showWelcomeAgain() }
+        featuresTab.onFeatureChange = { [weak self] in self?.onFeaturesChange?() }
         welcomeTab.onOpenAccessibilitySettings = { [weak self] in
             self?.onOpenAccessibilitySettings?()
         }
@@ -163,6 +171,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         switch tab {
         case .welcome: id = "welcome"
         case .general: id = "general"
+        case .features: id = "features"
         case .shortcuts: id = "shortcuts"
         }
         if let item = tabView.tabViewItems.first(where: { ($0.identifier as? String) == id }) {
@@ -183,6 +192,10 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
             }
         case .general:
             if let checkbox = generalTab.firstControl {
+                window?.makeFirstResponder(checkbox)
+            }
+        case .features:
+            if let checkbox = featuresTab.firstControl {
                 window?.makeFirstResponder(checkbox)
             }
         case .shortcuts:
@@ -208,6 +221,11 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         general.label = "General"
         general.view = generalTab.build(size: frame.size)
         tabs.addTabViewItem(general)
+
+        let features = NSTabViewItem(identifier: "features")
+        features.label = "Features"
+        features.view = featuresTab.build(size: frame.size)
+        tabs.addTabViewItem(features)
 
         let shortcuts = NSTabViewItem(identifier: "shortcuts")
         shortcuts.label = "Shortcuts"
@@ -309,6 +327,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
 
     private func loadValues() {
         generalTab.loadValues()
+        featuresTab.loadValues()
         refreshWelcome()
     }
 

@@ -34,6 +34,9 @@ final class TilingController {
     }
 
     private let gateway: WindowGateway
+    /// The user's optional-behavior switches, read live at each action so
+    /// a Settings change applies without rebuilding the controller.
+    private let features: FeaturePolicy
     /// Drag-end debounce scheduler for the tracker's drag-out loop.
     /// Injectable so tests fire drag ends without waiting on the runloop.
     private let scheduleDragEnd: DragTracker.DragEndScheduler
@@ -81,7 +84,11 @@ final class TilingController {
             spaceOf: { [weak self] in self?.directory.owner(of: $0) },
             occupantsOf: { [weak self] space in self?.trackedOccupants(on: space) ?? [:] },
             liveFrameOf: { [weak self] id in self?.liveFrameForTracker(id) },
-            isMouseDown: { [weak self] in self?.isMouseDown() ?? false }),
+            isMouseDown: { [weak self] in self?.isMouseDown() ?? false },
+            dragOutEnabled: { [weak self] in self?.features.dragOutEnabled() ?? true },
+            edgeResizeEnabled: {
+                [weak self] in self?.features.edgeResizeEnabled() ?? true
+            }),
         gridProvider: DragTracker.GridProvider(
             grid: { [weak self] space in
                 guard let self else { return GridLayout() }
@@ -122,7 +129,8 @@ final class TilingController {
         focusedWindow: { [weak self] in self?.gateway.focusedWindow() },
         frameOf: { [weak self] in self?.gateway.frame(of: $0) },
         preTileFrameOf: { [weak self] in self?.preTileFrame(of: $0) },
-        refreshScreens: { [weak self] in self?.screenInventory?.invalidate() })
+        refreshScreens: { [weak self] in self?.screenInventory?.invalidate() },
+        defaultLayout: { [weak self] in self?.features.defaultLayout() ?? .fresh })
     /// The controller-owned identity register: the id each handle wears,
     /// the allocator, the death clock, and pending convergence checks.
     /// Ownership is read through the directory, so the canvas records
@@ -208,6 +216,7 @@ final class TilingController {
 
     init(
         gateway: WindowGateway = LiveWindowGateway(),
+        features: FeaturePolicy = FeaturePolicy(),
         pruneInterval: TimeInterval? = 5.0,
         scheduleDragEnd: @escaping DragTracker.DragEndScheduler = DragTracker.scheduleDragEndOnMain,
         scheduleReleaseDecision: @escaping DragTracker.DragEndScheduler = DragTracker.scheduleReleaseDecisionOnMain,
@@ -224,6 +233,7 @@ final class TilingController {
         isMouseDown: @escaping () -> Bool = { NSEvent.pressedMouseButtons != 0 }
     ) {
         self.gateway = gateway
+        self.features = features
         self.scheduleDragEnd = scheduleDragEnd
         self.scheduleReleaseDecision = scheduleReleaseDecision
         self.scheduleVerify = scheduleVerify
@@ -350,11 +360,22 @@ final class TilingController {
     /// Subscribes the title-bar double-click gesture through the gateway,
     /// replacing any previous subscription. Safe to call more than once:
     /// the permission flow calls it again once Accessibility trust arrives,
-    /// because the live event tap cannot install before it.
+    /// because the live event tap cannot install before it. The live feature
+    /// switch is pushed first, so a launch with the gesture disabled never
+    /// arms a tap that would consume a click.
     func observeTitleBarDoubleClicks() {
+        applyFeatures()
         gateway.observeTitleBarDoubleClicks { [weak self] handle in
             self?.titleBarDoubleClicked(handle)
         }
+    }
+
+    /// Pushes the switches the gateway owns. The other features are read
+    /// live where they are used; the title-bar tap is the one piece of
+    /// state the seam must be told about when the Features tab changes it.
+    func applyFeatures() {
+        gateway.setTitleBarDoubleClicksEnabled(
+            features.titleBarDoubleClickExpand())
     }
 
     /// One title-bar double-click, resolved to its window by the gateway.
@@ -476,13 +497,13 @@ final class TilingController {
     func handle(slotKey key: SlotKey) -> ActionReceipt {
         let focusedSpace = directory.focusedKey()
         guard let target = focusedTarget() else {
-            let layout = directory.storedCanvas(for: focusedSpace)?.state.layout ?? .fresh
+            let layout = canvas(for: focusedSpace).state.layout
             if key.slot(in: layout) == nil {
                 return inertReceipt(key: key, layout: layout, on: focusedSpace)
             }
             return noFocusedWindowReceipt(on: focusedSpace)
         }
-        let layout = directory.storedCanvas(for: target.key)?.state.layout ?? .fresh
+        let layout = canvas(for: target.key).state.layout
         guard let slot = key.slot(in: layout) else {
             return inertReceipt(key: key, layout: layout, on: target.key)
         }
@@ -637,7 +658,7 @@ final class TilingController {
     func handleSwitchLayout() -> ActionReceipt {
         pruneDeadWindows()
         let space = directory.cursorKey()
-        let target = (directory.storedCanvas(for: space)?.state.layout ?? .fresh).other
+        let target = canvas(for: space).state.layout.other
         return switchLayout(to: target, on: space)
     }
 
@@ -995,6 +1016,8 @@ final class TilingController {
             gateway: gateway,
             frameWriter: frameWriter,
             tracker: tracker,
+            reflowEnabled: features.reflowEnabled(),
+            reflowDirection: features.reflowDirection(),
             space: key,
             allocateID: { [weak self] handle in
                 guard let self else { return 0 }
@@ -1437,7 +1460,7 @@ final class TilingController {
             guard let group = bySpace[destination],
                 let groupLayout = group.first?.slot.layout
             else { continue }
-            let current = directory.storedCanvas(for: destination)?.state.layout ?? .fresh
+            let current = canvas(for: destination).state.layout
             guard current != groupLayout else { continue }
             let occupants = (directory.storedCanvas(for: destination)?.state.occupants ?? [:])
                 .sorted { $0.key.rawValue < $1.key.rawValue }
@@ -1664,9 +1687,11 @@ final class TilingController {
             // An unreadable achieved frame (the lid-close transient) is
             // not a reason to drop the release: keep the stored splitters
             // and still map every rect, so neighbours never go stale.
-            reassert(
-                id,
-                source: .resize(dragged: id, achieved: achieved))
+            let source: TilingSpace.ReassertSource =
+                features.edgeResizeEnabled()
+                ? .resize(dragged: id, achieved: achieved)
+                : .grid
+            reassert(id, source: source)
         case .snapback(let id):
             if isPresentationLiveFrame(of: id) {
                 dbg("dragend win\(id): fullscreen; dropping snapback")

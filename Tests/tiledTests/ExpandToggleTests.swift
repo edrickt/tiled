@@ -327,6 +327,46 @@ final class ExpandToggleTests: XCTestCase {
         XCTAssertEqual(receipts, 1)
     }
 
+    /// The Features switch is pushed before the subscription, so a disabled
+    /// launch neither arms the tap nor expands a window when the fake tap
+    /// tries to deliver the gesture anyway.
+    func testDisabledTitleBarGestureDoesNotExpandOrWrite() {
+        let disabled = ControllerHarness(
+            screens: [Self.screen], deathConfirmation: 3,
+            features: FeaturePolicy(titleBarDoubleClickExpand: { false }),
+            isMouseDown: { true })
+        let handle = disabled.gateway.addWindow(
+            frame: CGRect(x: 100, y: 100, width: 800, height: 600))
+        disabled.gateway.focused = handle
+        XCTAssertFalse(disabled.gateway.titleBarDoubleClicksEnabled)
+
+        disabled.gateway.simulateTitleBarDoubleClick(on: handle)
+
+        XCTAssertTrue(
+            disabled.gateway.writes.isEmpty,
+            "a disabled gesture never reaches the expand write")
+        XCTAssertNil(disabled.canvas.state.slot(of: 1))
+    }
+
+    /// A live Features change reaches the gateway through `applyFeatures`;
+    /// the setting is not captured once at controller construction.
+    func testApplyFeaturesPushesTheLiveTitleBarSwitch() {
+        var enabled = true
+        let live = ControllerHarness(
+            screens: [Self.screen], deathConfirmation: 3,
+            features: FeaturePolicy(titleBarDoubleClickExpand: { enabled }),
+            isMouseDown: { true })
+        XCTAssertTrue(live.gateway.titleBarDoubleClicksEnabled)
+
+        enabled = false
+        live.controller.applyFeatures()
+        XCTAssertFalse(live.gateway.titleBarDoubleClicksEnabled)
+
+        enabled = true
+        live.controller.applyFeatures()
+        XCTAssertTrue(live.gateway.titleBarDoubleClicksEnabled)
+    }
+
     // MARK: One full-size window
 
     /// Expanding a second window returns the first to its tile: a canvas

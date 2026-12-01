@@ -66,7 +66,9 @@ accessibility tree answers there. A double-click below the strip is content
 and stays with the app, whatever the tree answers. Only a crisp
 double-click counts: the second click must land within two tenths of a
 second of the first, so two deliberate single clicks never expand by
-accident. Tiled's own Settings window keeps the system behavior.
+accident. Tiled's own Settings window keeps the system behavior. Turning
+off **Double-click a title bar to expand** in Settings → Features hands the
+gesture back to the app and macOS; the expand shortcut still works.
 
 A display and Space shows one expanded window at a time. Expanding a second
 one fills the screen with the new window and returns the coverer to its tile
@@ -101,7 +103,10 @@ It untangles only when neither fits. The freed cells reflow: a neighboring tile 
 them into a whole slot grows into it. For example, evict the bottom-left sixth and
 the top-left sixth expands into the left third; free the middle third
 and the right third becomes the right two-thirds (the right side wins
-when both flanks could grow). The same reflow runs whenever a tiled
+when both flanks could grow, unless Settings → Features chooses the
+left side). Turning reflow off in Features leaves the freed cells empty
+instead; eviction, step-aside, swap, and mirror rules are unchanged. The
+same reflow runs whenever a tiled
 window leaves the layout (untile, drag-out, closing the window) or moves
 to a free tile, and ⌃⌥⇧⌘Z undoes it together with the event that
 caused it. A hole no neighbor can merge into exactly stays empty.
@@ -179,11 +184,13 @@ tell you which app took it.
   itself) and keeps its original pre-tile frame.
 - **Drag a tiled window by its title bar**: past ~25pt of drag it untiles
   right where you dropped it (the drop's top edge takes the quarter
-  footprint); a shorter drag snaps back into its tile. A fast finish whose
-  final frame is reported just after you release still counts: the drop is
-  where the window landed. A single far jump with no recent hand press on
-  the window (a programmatic move, not a hand drag) still snaps back, even
-  if an unrelated click follows.
+  footprint); a shorter drag snaps back into its tile. Turning off **Drag a
+  tiled window out of its slot** in Settings → Features makes every
+  title-bar drag a snapback; the Evict shortcut still untiles. A fast
+  finish whose final frame is reported just after you release still counts:
+  the drop is where the window landed. A single far jump with no recent
+  hand press on the window (a programmatic move, not a hand drag) still
+  snaps back, even if an unrelated click follows.
 - Use the untile row in the menu (**Untile 1 Window** / **Untile N
   Windows**, titled by count) to float every tiled window on the focused
   canvas at the quarter footprint, or open a
@@ -212,7 +219,9 @@ tell you which app took it.
   layout of the display under the pointer, untiling every tiled window on
   that canvas at the quarter footprint. One undo returns
   the windows and the previous layout.
-  A canvas keeps its layout when the board empties. A slot key never
+  A canvas keeps its layout when the board empties. New canvases start in
+  the default layout chosen in Settings → Features (Quarters unless changed);
+  canvases already on screen keep their stored layout, and a slot key never
   switches: a key with no slot in the active layout is inert and says where
   it belongs. The menu names the effect and how to undo it ("Switched to
   Sixths · 3 windows untiled. Undo from the Tiled menu.").
@@ -267,6 +276,10 @@ down, and the mouse-up re-assert pulls the edge home. A corner that
 mixes a screen edge with a real splitter (the top-left corner of a
 two-thirds window) resizes the splitter live as usual and keeps the
 new splitter position; only the screen edge snaps back.
+Turning off **Resize tiled windows by dragging shared edges** in
+Settings → Features commits no splitter during a hand drag; the release
+reasserts the stored splits and snaps the tiles back. Reset Splitters still
+works either way.
 **Reset Splitters** in the menu and ⌥⇧R share one action: a reset snaps the
 focused canvas's splitters back to even splits and parks the pre-reset
 positions; while that backup is parked the same row is titled **Restore
@@ -275,3 +288,23 @@ restore row stays until the backup is used, even if Untile All empties the
 canvas. The plain **Reset Splitters** row needs a tiled edge, so it is omitted
 when the focused canvas has no tiled windows and no parked backup.
 
+## Feature settings
+
+Settings → Features turns Tiled's optional behaviors on or off. Every switch
+takes effect immediately except Default layout, which seeds canvases created
+after the change and the next launch; a canvas already on screen keeps its
+stored layout.
+
+- **Double-click a title bar to expand.** Off hands the double-click back to
+  the app and macOS. The Expand to Fill Screen shortcut still works.
+- **Drag a tiled window out of its slot.** Off snaps a title-bar drag back
+  into its slot. The Evict shortcut still untiles.
+- **Resize tiled windows by dragging shared edges.** Off means a hand drag
+  commits no splitter and the release snaps the tiles back to their stored
+  split. Reset Splitters still works.
+- **Grow a neighbouring window into freed space.** Off leaves freed cells
+  empty; eviction, step-aside, swap, and mirror rules are unchanged. **When
+  both sides can grow** chooses which neighbour wins: Rightmost (default) or
+  Leftmost.
+- **Default layout.** Quarters (default) or Sixths for new canvases and the
+  next launch. Canvases already on screen keep theirs.

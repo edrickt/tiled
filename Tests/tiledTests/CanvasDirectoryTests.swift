@@ -465,4 +465,36 @@ final class CanvasDirectoryTests: XCTestCase {
             directory.isVisible(withheld),
             "once the renumbered display names a Space the fallback defers (A7)")
     }
+
+    /// The Features default seeds a canvas the first time it is established
+    /// and keeps affecting keys established later; a canvas already in the
+    /// table keeps the layout it adopted.
+    func testTheConfiguredDefaultLayoutSeedsNewCanvasesOnly() {
+        var configured: LayoutKind = .quarters
+        let directory = CanvasDirectory(
+            screens: { [Self.screen, Self.otherScreen] },
+            activeSpace: { [Self.displayID: Self.space][$0] },
+            focusedWindow: { nil },
+            frameOf: { _ in nil },
+            preTileFrameOf: { _ in nil },
+            defaultLayout: { configured })
+
+        XCTAssertEqual(
+            directory.canvas(for: identified).state.layout, .quarters,
+            "an unestablished read reflects the current default")
+        _ = directory.withCanvas(identified) { $0.state.layout }
+        XCTAssertEqual(
+            directory.storedCanvas(for: identified)?.state.layout, .quarters)
+
+        configured = .sixths
+
+        XCTAssertEqual(
+            directory.canvas(for: identified).state.layout, .quarters,
+            "an established canvas keeps its stored layout")
+        XCTAssertEqual(
+            directory.canvas(for: withheld).state.layout, .sixths,
+            "a canvas established after the change adopts the new default")
+        XCTAssertEqual(
+            directory.withCanvas(withheld) { $0.state.layout }, .sixths)
+    }
 }

@@ -285,6 +285,61 @@ final class TitleBarExpandTests: XCTestCase {
             "the disabled tap dropped the claim, so this release is the app's")
     }
 
+    /// The Features switch must make the live adapter stop consuming: a
+    /// disabled gesture hands both the double-click and its release back to
+    /// the app, and never delivers the window.
+    func testDisabledGesturePassesTheClickThroughWithoutDelivery() {
+        let adapter = makeLiveGateway(tapFactory: { _, _, _ in nil })
+        adapter.setTestTitleBarWindow { _ in WindowHandle(id: 3) }
+        var clicked: [WindowHandle] = []
+        adapter.setTitleBarDoubleClicksEnabled(false)
+        adapter.observeTitleBarDoubleClicks { clicked.append($0) }
+
+        XCTAssertFalse(
+            adapter.handleTitleBarMouseEvent(
+                .down(clickCount: 2, point: CGPoint(x: 40, y: 12))),
+            "a disabled gesture consumes nothing")
+        XCTAssertFalse(
+            adapter.handleTitleBarMouseEvent(.up),
+            "and it does not swallow the paired release")
+        XCTAssertTrue(clicked.isEmpty)
+    }
+
+    /// Disabling mid-gesture must drop the claim on the release; a later
+    /// re-enable must not resurrect it.
+    func testDisablingTheGestureDropsThePairedReleaseClaim() {
+        let adapter = makeLiveGateway(tapFactory: { _, _, _ in nil })
+        adapter.setTestTitleBarWindow { _ in WindowHandle(id: 9) }
+        adapter.observeTitleBarDoubleClicks { _ in }
+
+        XCTAssertTrue(
+            adapter.handleTitleBarMouseEvent(
+                .down(clickCount: 2, point: CGPoint(x: 40, y: 12))),
+            "the enabled gesture consumes the completed double-click")
+        adapter.setTitleBarDoubleClicksEnabled(false)
+        XCTAssertFalse(adapter.handleTitleBarMouseEvent(.up))
+        adapter.setTitleBarDoubleClicksEnabled(true)
+        XCTAssertFalse(
+            adapter.handleTitleBarMouseEvent(.up),
+            "the disabled interval dropped the stale claim")
+    }
+
+    /// A subscription while disabled must not arm a tap that would eat the
+    /// click; re-enabling retries the installation for the stored handler.
+    func testDisabledSubscriptionDoesNotAttemptTheTapAndReEnablingRetries() {
+        var attempts = 0
+        let adapter = makeLiveGateway(tapFactory: { _, _, _ in
+            attempts += 1
+            return nil
+        })
+        adapter.setTitleBarDoubleClicksEnabled(false)
+        adapter.observeTitleBarDoubleClicks { _ in }
+        XCTAssertEqual(attempts, 0, "a disabled gesture installs no tap")
+
+        adapter.setTitleBarDoubleClicksEnabled(true)
+        XCTAssertEqual(attempts, 1, "re-enabling installs the stored handler's tap")
+    }
+
     // MARK: - Controller wiring: trust gate and target resolution
 
     /// The gesture is subscribed at init only when AX is already trusted,

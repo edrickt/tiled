@@ -8,13 +8,14 @@ import CoreGraphics
 /// pre-tile top edge, and the canvas adopts the other layout. A slot
 /// request never switches; a key with no slot in the active layout is
 /// inert.
-enum LayoutKind: String {
+enum LayoutKind: String, CaseIterable {
     case quarters
     case sixths
 
-    /// The layout a fresh canvas holds before anything adopts one.
-    /// `TilingState`'s default and the controller's no-canvas fallbacks
-    /// all read this, so the default cannot drift apart across call sites.
+    /// The layout a fresh `TilingState` holds when no canvas directory
+    /// supplies the user's default. `TilingState`'s own initializer uses
+    /// it, and so do pure tests; an established canvas adopts the Features
+    /// default through `CanvasDirectory` instead.
     static let fresh: LayoutKind = .quarters
 
     var title: String {
@@ -29,6 +30,22 @@ enum LayoutKind: String {
         switch self {
         case .quarters: .sixths
         case .sixths: .quarters
+        }
+    }
+}
+
+/// Which adjacent survivor a reflow merge prefers when both flanks could
+/// grow into the freed cells. `.rightmost` is the shipped rule; the
+/// Features tab can choose `.leftmost` without changing the merge set or
+/// which slots are whole.
+enum ReflowDirection: String, CaseIterable {
+    case rightmost
+    case leftmost
+
+    var title: String {
+        switch self {
+        case .rightmost: "Rightmost"
+        case .leftmost: "Leftmost"
         }
     }
 }
@@ -840,9 +857,15 @@ struct TilingState: Equatable {
     /// Returns the placements (window -> grown slot); callers commit them
     /// and write the frames, rolling back on refusal so state and screen
     /// never disagree about who holds the freed cells.
-    func reflow(freed freedCells: Set<TileCell>, excluding: Set<WindowID> = [])
-        -> [WindowID: Slot]
-    {
+    ///
+    /// `direction` picks which mergeable survivor wins when both flanks
+    /// could absorb the freed cells. The set of candidates is unchanged;
+    /// only the winner differs, so a leftmost preference never creates a
+    /// merge the rightmost rule would have rejected.
+    func reflow(
+        freed freedCells: Set<TileCell>, excluding: Set<WindowID> = [],
+        direction: ReflowDirection = .rightmost
+    ) -> [WindowID: Slot] {
         var freed = freedCells
         var occupants = occupantBySlot
         // Cells still occupied are not free, whatever the caller passed;
@@ -853,9 +876,7 @@ struct TilingState: Equatable {
         }
         var placements: [WindowID: Slot] = [:]
         while !freed.isEmpty {
-            // The rightmost mergeable survivor: grown slot reaching
-            // furthest right wins, then larger, then declaration order.
-            let best = occupants
+            let candidates = occupants
                 .compactMap { (slot: Slot, window: WindowID) -> (Slot, WindowID, Slot)? in
                     let union = slot.cells.union(freed)
                     guard
@@ -865,20 +886,14 @@ struct TilingState: Equatable {
                     else { return nil }
                     return (slot, window, grown)
                 }
-                .max { lhs, rhs in
-                    let left = lhs.2.geometry, right = rhs.2.geometry
-                    if left.columns.upperBound != right.columns.upperBound {
-                        return left.columns.upperBound < right.columns.upperBound
-                    }
-                    if lhs.2.cells.count != rhs.2.cells.count {
-                        return lhs.2.cells.count < rhs.2.cells.count
-                    }
-                    // Unreachable in practice (a grown slot determines
-                    // its window exactly), but total for determinism.
-                    let leftIndex = Slot.allCases.firstIndex(of: lhs.2) ?? 0
-                    let rightIndex = Slot.allCases.firstIndex(of: rhs.2) ?? 0
-                    return leftIndex > rightIndex
-                }
+            var best: (Slot, WindowID, Slot)?
+            for candidate in candidates {
+                if let current = best,
+                    !Self.reflowCandidateBeats(
+                        candidate, current, direction: direction)
+                { continue }
+                best = candidate
+            }
             guard let (from, window, grown) = best else { break }
             placements[window] = grown
             occupants[from] = nil
@@ -886,5 +901,35 @@ struct TilingState: Equatable {
             freed.subtract(grown.cells)
         }
         return placements
+    }
+
+    /// Whether `lhs` should replace `rhs` as the reflow winner. Rightmost
+    /// keeps the shipped comparator (furthest right, then larger, then
+    /// declaration order); leftmost mirrors only the side comparison and
+    /// keeps the same size and declaration tie-breaks.
+    private static func reflowCandidateBeats(
+        _ lhs: (Slot, WindowID, Slot),
+        _ rhs: (Slot, WindowID, Slot),
+        direction: ReflowDirection
+    ) -> Bool {
+        let left = lhs.2.geometry, right = rhs.2.geometry
+        switch direction {
+        case .rightmost:
+            if left.columns.upperBound != right.columns.upperBound {
+                return left.columns.upperBound > right.columns.upperBound
+            }
+        case .leftmost:
+            if left.columns.lowerBound != right.columns.lowerBound {
+                return left.columns.lowerBound < right.columns.lowerBound
+            }
+        }
+        if lhs.2.cells.count != rhs.2.cells.count {
+            return lhs.2.cells.count > rhs.2.cells.count
+        }
+        // Unreachable in practice (a grown slot determines its window
+        // exactly), but total for determinism.
+        let leftIndex = Slot.allCases.firstIndex(of: lhs.2) ?? 0
+        let rightIndex = Slot.allCases.firstIndex(of: rhs.2) ?? 0
+        return leftIndex < rightIndex
     }
 }

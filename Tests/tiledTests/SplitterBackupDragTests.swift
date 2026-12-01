@@ -92,4 +92,34 @@ final class SplitterBackupDragTests: XCTestCase {
             "the second press lands the first snapshot instead of overwriting it")
         XCTAssertFalse(canvas.hasSplitterBackup, "restoring consumes the backup")
     }
+
+    /// With shared-edge resizing off, a hand drag commits no splitter and
+    /// the release reasserts the stored grid: the dragged window and its
+    /// neighbour return to the split they started from.
+    func testEdgeResizeOffSnapsTheDraggedWindowBackUnderTheStoredSplit() {
+        let off = ControllerHarness(
+            screens: [Self.screen], deathConfirmation: 0,
+            features: FeaturePolicy(edgeResizeEnabled: { false }),
+            isMouseDown: { true })
+        let handle = off.gateway.addWindow(
+            frame: CGRect(x: 0, y: 0, width: 800, height: 500))
+        off.gateway.focused = handle
+        off.controller.handle(slot: .topLeft)
+        let tile = off.gateway.frame(of: handle)!
+
+        var echo = tile
+        echo.size.width -= 10
+        off.gateway.simulateChange(handle, to: echo)
+        var dragged = off.gateway.frame(of: handle)!
+        dragged.size.width += 100
+        off.gateway.simulateChange(handle, to: dragged)
+        off.controller.mouseLifted()
+
+        XCTAssertEqual(
+            off.canvas.grid.columnSplit, 0.5, accuracy: 0.001,
+            "the disabled resize committed no splitter")
+        XCTAssertEqual(
+            off.gateway.frame(of: handle), tile,
+            "the mouse-up reassert returns the window to its tile")
+    }
 }

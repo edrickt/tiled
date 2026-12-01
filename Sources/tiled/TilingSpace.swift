@@ -147,6 +147,11 @@ struct TilingSpace {
         let gateway: WindowGateway
         let frameWriter: FrameWriter
         let tracker: DragTracker
+        /// Whether freed cells grow a survivor. Read per action so a
+        /// Features change applies without rebuilding the canvas.
+        let reflowEnabled: Bool
+        /// Which flank wins when both could grow.
+        let reflowDirection: ReflowDirection
         /// The canvas every write without a better owner belongs to: the
         /// canvas this action is running on.
         let space: TilingSpaceKey
@@ -334,12 +339,14 @@ struct TilingSpace {
     /// occupancy, records, history, layout choice, splitter positions,
     /// splitter backup, retained deferred work, expansion, or notice.
     /// Stored layout and splitter fractions are content like a backup: an
-    /// empty canvas switched to Sixths or with dragged positions is still
-    /// the user's choice. Used when a withheld-Space canvas is re-keyed
-    /// onto the Space its display now names.
-    var holdsNothing: Bool {
+    /// empty canvas switched away from the default or with dragged
+    /// positions is still the user's choice. The caller passes its default
+    /// layout, so an untouched default-layout canvas is not mistaken for a
+    /// choice. Used when a withheld-Space canvas is re-keyed onto the Space
+    /// its display now names.
+    func holdsNothing(defaultLayout: LayoutKind) -> Bool {
         state.occupants.isEmpty && records.isEmpty && undoStack.isEmpty
-            && state.layout == .fresh && grid == GridLayout()
+            && state.layout == defaultLayout && grid == GridLayout()
             && splitterBackup == nil && deferredRestores.isEmpty
             && deferredRequests.isEmpty && expanded.isEmpty
             && error == nil && notice == nil
@@ -1710,14 +1717,17 @@ struct TilingSpace {
 
     /// Applies reflow on this canvas after a tiled window left it or
     /// freed cells by moving: the one survivor whose cells merge with
-    /// the freed cells into a whole slot moves into it, the rightmost
-    /// candidate winning ties (see `TilingState.reflow`). Callers have
-    /// already removed the leaving window; the requester, evicted, and
-    /// expanded windows never grow (the expanded exclusion lives here
-    /// now, not with the pure rule). A hole no survivor merges into
-    /// exactly stays empty. Refused writes roll every survivor back
-    /// through the move transaction and return their failures, so state
-    /// and screen never disagree about who holds the freed cells.
+    /// the freed cells into a whole slot moves into it, with the
+    /// preferred side from the context winning when both flanks could
+    /// grow (see `TilingState.reflow`). Callers have already removed the
+    /// leaving window; the requester, evicted, and expanded windows never
+    /// grow (the expanded exclusion lives here now, not with the pure
+    /// rule). A hole no survivor merges into exactly stays empty. A
+    /// Feature setting can turn the pass off: the cells then stay empty
+    /// and the event's other displacement rules are unchanged. Refused
+    /// writes roll every survivor back through the move transaction and
+    /// return their failures, so state and screen never disagree about
+    /// who holds the freed cells.
     ///
     /// Returns the undo entries for the survivors that moved: callers
     /// fold them into the triggering event's undo chapter, or start one
@@ -1726,11 +1736,12 @@ struct TilingSpace {
     mutating func reflow(
         _ freed: Set<TileCell>, excluding: Set<WindowID> = [], context: Context
     ) -> ReflowResult {
-        guard !freed.isEmpty else { return ReflowResult() }
+        guard context.reflowEnabled, !freed.isEmpty else { return ReflowResult() }
         // Expanded windows keep covering the layout; they never grow.
         let skip = excluding.union(
             Set(state.occupants.filter { expanded[$0.value] != nil }.map(\.value)))
-        let placements = state.reflow(freed: freed, excluding: skip)
+        let placements = state.reflow(
+            freed: freed, excluding: skip, direction: context.reflowDirection)
         guard !placements.isEmpty else { return ReflowResult() }
         // One transaction per survivor: commit writes the grown slot, and
         // rollback owns the old rect when the batch must return to its

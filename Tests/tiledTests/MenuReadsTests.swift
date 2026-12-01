@@ -41,6 +41,24 @@ final class MenuReadsTests: XCTestCase {
             binding: { $0.defaultBinding })
     }
 
+    /// The menu describes a canvas that has not been established yet, so
+    /// its layout title must come from the Features default rather than a
+    /// hardcoded Quarters.
+    func testAnUnestablishedCanvasReportsTheConfiguredDefaultLayout() {
+        let fresh = TilingController(
+            gateway: FakeWindowGateway(),
+            features: FeaturePolicy(defaultLayout: { .sixths }),
+            pruneInterval: nil,
+            screens: { [Self.left] },
+            deathConfirmation: 0)
+        let pass = MenuReads(
+            space: fresh.focusedTilingSpace, controller: fresh, isTrusted: true,
+            failedActions: [], binding: { $0.defaultBinding })
+
+        XCTAssertEqual(pass.canvas.state.layout, .sixths)
+        XCTAssertEqual(pass.layout(for: nil), .sixths)
+    }
+
     /// A failed registration must not be taught as a row's shortcut: the
     /// same pass's warning row says the combo does not work, and the menu
     /// re-advertised it one row lower (TS-07).

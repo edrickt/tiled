@@ -97,6 +97,7 @@ final class ControllerHarness {
         deathConfirmation: TimeInterval = 0,
         now: @escaping () -> Date = Date.init,
         uptime: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+        features: FeaturePolicy = FeaturePolicy(),
         isMouseDown: @escaping () -> Bool = { false }
     ) {
         let values = ScreenValues(screens)
@@ -111,6 +112,7 @@ final class ControllerHarness {
         }
         controller = TilingController(
             gateway: gateway,
+            features: features,
             pruneInterval: pruneInterval,
             scheduleDragEnd: scheduleDragEnd ?? { fire in
                 dragEnd.fires.append(fire)

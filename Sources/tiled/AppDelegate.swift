@@ -4,6 +4,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let gateway = LiveWindowGateway()
     private lazy var controller = TilingController(
         gateway: gateway,
+        features: FeaturePolicy(
+            titleBarDoubleClickExpand: { [weak self] in self?.settings.titleBarDoubleClickExpand ?? true },
+            reflowEnabled: { [weak self] in self?.settings.reflowEnabled ?? true },
+            reflowDirection: { [weak self] in self?.settings.reflowDirection ?? .rightmost },
+            dragOutEnabled: { [weak self] in self?.settings.dragOutEnabled ?? true },
+            edgeResizeEnabled: { [weak self] in self?.settings.edgeResizeEnabled ?? true },
+            defaultLayout: { [weak self] in self?.settings.defaultLayout ?? .fresh }),
         observeMouseUp: TilingController.observeLeftMouseUp,
         observeMouseDown: TilingController.observeLeftMouseDown,
         observeMouseDragged: TilingController.observeLeftMouseDragged,
@@ -371,6 +378,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 // The labels ride in the snapshot, so a label-only remap
                 // is an ordinary diff and rebuilds without a force path.
                 self?.menuBar.refresh()
+            }
+            // The Features tab writes AppSettings directly; the gateway is
+            // the one collaborator that must be told about the title-bar
+            // gesture immediately. Reflow, drag-out, and edge resizing read
+            // their switches live at the next action.
+            controller.onFeaturesChange = { [weak self] in
+                guard let self else { return }
+                self.controller.applyFeatures()
+                // The default layout can change the glyph or the menu's
+                // layout title for a canvas that has not been established
+                // yet; refresh now instead of waiting for the next cursor
+                // move or menu open.
+                self.menuBar.refresh()
             }
             // The Shortcuts tab surfaces cross-app registration failures
             // beside the recorder that accepted the combo, not only in

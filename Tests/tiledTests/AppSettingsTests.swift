@@ -68,4 +68,50 @@ final class AppSettingsTests: XCTestCase {
             ).showsWelcome,
             "a dismissed guide does not reopen on the next launch")
     }
+
+    func testFeatureDefaultsPreserveTheShippedBehavior() {
+        let (settings, _) = makeSettings()
+        XCTAssertTrue(settings.titleBarDoubleClickExpand)
+        XCTAssertTrue(settings.reflowEnabled)
+        XCTAssertEqual(settings.reflowDirection, .rightmost)
+        XCTAssertTrue(settings.dragOutEnabled)
+        XCTAssertTrue(settings.edgeResizeEnabled)
+        XCTAssertEqual(settings.defaultLayout, .quarters)
+    }
+
+    func testFeatureTogglesPersist() {
+        let (_, defaults) = makeSettings()
+        let settings = AppSettings(defaults: defaults)
+        settings.titleBarDoubleClickExpand = false
+        settings.reflowEnabled = false
+        settings.dragOutEnabled = false
+        settings.edgeResizeEnabled = false
+
+        let reloaded = AppSettings(defaults: defaults)
+        XCTAssertFalse(reloaded.titleBarDoubleClickExpand)
+        XCTAssertFalse(reloaded.reflowEnabled)
+        XCTAssertFalse(reloaded.dragOutEnabled)
+        XCTAssertFalse(reloaded.edgeResizeEnabled)
+    }
+
+    func testFeatureChoicesPersist() {
+        let (_, defaults) = makeSettings()
+        let settings = AppSettings(defaults: defaults)
+        settings.reflowDirection = .leftmost
+        settings.defaultLayout = .sixths
+
+        let reloaded = AppSettings(defaults: defaults)
+        XCTAssertEqual(reloaded.reflowDirection, .leftmost)
+        XCTAssertEqual(reloaded.defaultLayout, .sixths)
+    }
+
+    func testUnknownFeatureRawValuesFallBackToTheDefaults() {
+        let (_, defaults) = makeSettings()
+        defaults.set("diagonal", forKey: "reflowDirection")
+        defaults.set("thirds", forKey: "defaultLayout")
+
+        let settings = AppSettings(defaults: defaults)
+        XCTAssertEqual(settings.reflowDirection, .rightmost)
+        XCTAssertEqual(settings.defaultLayout, .quarters)
+    }
 }

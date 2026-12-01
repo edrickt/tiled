@@ -117,6 +117,14 @@ final class DragTracker {
         /// driving bare `handleChange` streams keep simulating hand
         /// drags; production wires the live button state.
         var isMouseDown: () -> Bool = { true }
+        /// Whether a title-bar drag past the untile distance releases the
+        /// slot. Off turns every title-bar drag into a snapback; the
+        /// Evict hotkey is a separate action and still untiles.
+        var dragOutEnabled: () -> Bool = { true }
+        /// Whether dragging a shared edge moves the splitters. Off still
+        /// arms the mouse-up reassert, so the stored split wins and the
+        /// dragged window snaps back on release.
+        var edgeResizeEnabled: () -> Bool = { true }
     }
 
     /// What one axis's two edge deltas say about a tick. The tracker sees
@@ -884,7 +892,9 @@ final class DragTracker {
         let handDrag = decidedAtMouseUp
             ? drag.beganUnderHandPress
             : drag.ticks >= 2
-        guard distance > Self.untileDragDistance, handDrag else {
+        guard context.dragOutEnabled(), distance > Self.untileDragDistance,
+            handDrag
+        else {
             log("dragend win\(id) snapback")
             onDragEnd(.snapback(id))
             return
@@ -941,6 +951,10 @@ final class DragTracker {
             // it. The pending mark below still makes mouse-up snap the
             // window back against that edge.
             guard let boundary = GridLayout.boundary(edge: edge, slot: slot) else { continue }
+            // The reassert still arms below: with edge resizing off the
+            // mouse-up restores the stored split instead of reconciling
+            // one from the app's achieved frame.
+            guard context.edgeResizeEnabled() else { continue }
             if spaceGrid.update(
                 edge: edge, of: slot, toPosition: position, in: bounds,
                 occupants: occupied)

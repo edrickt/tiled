@@ -336,6 +336,10 @@ final class LiveWindowGateway: WindowGateway {
     /// title-bar double-click, whatever app owns it. Set by
     /// `observeTitleBarDoubleClicks`; nil until the controller subscribes.
     private var titleBarDoubleClickHandler: ((WindowHandle) -> Void)?
+    /// Whether the gesture is allowed to consume clicks. The Features tab
+    /// sets this through `setTitleBarDoubleClicksEnabled`; false tears the
+    /// tap down so the app and macOS see the double-click again.
+    private var titleBarDoubleClicksEnabled = true
     /// The process's one title-bar tap and its run-loop source. Nil when the
     /// tap could not install (pre-trust, or a denied event tap); a later
     /// subscription retries, so the grant is enough to recover.
@@ -519,11 +523,7 @@ final class LiveWindowGateway: WindowGateway {
             workspaceNotifications.removeObserver(appLaunchObserver)
         }
         releaseFocusObserver()
-        if let titleBarTapSource {
-            CFRunLoopRemoveSource(
-                CFRunLoopGetMain(), titleBarTapSource, CFRunLoopMode.commonModes)
-        }
-        if let titleBarTap { CGEvent.tapEnable(tap: titleBarTap, enable: false) }
+        tearDownTitleBarTap()
     }
 
     // MARK: WindowGateway
@@ -1843,6 +1843,25 @@ final class LiveWindowGateway: WindowGateway {
         installTitleBarTapIfNeeded()
     }
 
+    func setTitleBarDoubleClicksEnabled(_ enabled: Bool) {
+        guard titleBarDoubleClicksEnabled != enabled else {
+            // A true repeat is a retry: a tap that failed pre-trust or was
+            // disabled by the system deserves another attempt.
+            if enabled { installTitleBarTapIfNeeded() }
+            return
+        }
+        titleBarDoubleClicksEnabled = enabled
+        if enabled {
+            installTitleBarTapIfNeeded()
+            return
+        }
+        // Drop a half-consumed click before removing the tap: the app must
+        // never receive an unmatched release.
+        swallowTitleBarMouseUp = false
+        lastTitleBarDownTime = nil
+        tearDownTitleBarTap()
+    }
+
     /// Test seam: scripts the title-bar hit test. Production never calls it.
     func setTestTitleBarWindow(_ read: ((CGPoint) -> WindowHandle?)?) {
         testTitleBarWindow = read
@@ -1855,6 +1874,13 @@ final class LiveWindowGateway: WindowGateway {
     /// double-click its own title-bar action would answer.
     @discardableResult
     func handleTitleBarMouseEvent(_ event: TitleBarMouseEvent) -> Bool {
+        guard titleBarDoubleClicksEnabled else {
+            // A setting flipped mid-gesture must not leave a swallowed
+            // release behind.
+            swallowTitleBarMouseUp = false
+            lastTitleBarDownTime = nil
+            return false
+        }
         switch event {
         case let .down(clickCount, point, time):
             // A single click and the odd counts inside a multi-click run
@@ -2068,7 +2094,9 @@ final class LiveWindowGateway: WindowGateway {
     /// denied event tap) leaves the system gesture alone; the next
     /// subscription retries.
     private func installTitleBarTapIfNeeded() {
-        guard titleBarTap == nil, titleBarDoubleClickHandler != nil else { return }
+        guard titleBarTap == nil, titleBarDoubleClickHandler != nil,
+            titleBarDoubleClicksEnabled
+        else { return }
         let mask =
             (CGEventMask(1) << CGEventType.leftMouseDown.rawValue)
             | (CGEventMask(1) << CGEventType.leftMouseUp.rawValue)
@@ -2087,6 +2115,19 @@ final class LiveWindowGateway: WindowGateway {
         CGEvent.tapEnable(tap: tap, enable: true)
         titleBarTap = tap
         titleBarTapSource = source
+    }
+
+    /// Removes the process's title-bar tap and its run-loop source. Shared
+    /// by deinit and the Features switch so both paths release the same
+    /// resources.
+    private func tearDownTitleBarTap() {
+        if let titleBarTapSource {
+            CFRunLoopRemoveSource(
+                CFRunLoopGetMain(), titleBarTapSource, CFRunLoopMode.commonModes)
+        }
+        if let titleBarTap { CGEvent.tapEnable(tap: titleBarTap, enable: false) }
+        titleBarTap = nil
+        titleBarTapSource = nil
     }
 
     /// The C callback: forwards to the instance, which decides consumption.

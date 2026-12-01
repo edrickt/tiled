@@ -31,6 +31,9 @@ final class DragTrackerTests: XCTestCase {
     /// bare `handleChange` streams keep simulating hand drags; tests
     /// staging programmatic ticks set it false.
     private var isDown = true
+    /// The Features switches the tracker's context reads live.
+    private var dragOutEnabled = true
+    private var edgeResizeEnabled = true
 
     override func setUp() {
         super.setUp()
@@ -45,6 +48,8 @@ final class DragTrackerTests: XCTestCase {
         visibleFrame = CGRect(x: 0, y: 0, width: 1000, height: 800)
         screenFrame = .zero
         isDown = true
+        dragOutEnabled = true
+        edgeResizeEnabled = true
         tracker = configuredTracker()
     }
 
@@ -56,7 +61,11 @@ final class DragTrackerTests: XCTestCase {
                 slotOf: { [weak self] in self?.slots[$0] },
                 occupants: { [weak self] in self?.occupants ?? [:] },
                 now: { [weak self] in self?.now ?? Date() },
-                isMouseDown: { [weak self] in self?.isDown ?? true }),
+                isMouseDown: { [weak self] in self?.isDown ?? true },
+                dragOutEnabled: { [weak self] in self?.dragOutEnabled ?? true },
+                edgeResizeEnabled: {
+                    [weak self] in self?.edgeResizeEnabled ?? true
+                }),
             gridProvider: provider(),
             onDragEnd: { [weak self] in self?.decisions.append($0) },
             scheduleDragEnd: { [weak self] fire in
@@ -76,7 +85,11 @@ final class DragTrackerTests: XCTestCase {
                 occupants: { [weak self] in self?.occupants ?? [:] },
                 now: { [weak self] in self?.now ?? Date() },
                 liveFrameOf: liveFrameOf,
-                isMouseDown: { [weak self] in self?.isDown ?? true }),
+                isMouseDown: { [weak self] in self?.isDown ?? true },
+                dragOutEnabled: { [weak self] in self?.dragOutEnabled ?? true },
+                edgeResizeEnabled: {
+                    [weak self] in self?.edgeResizeEnabled ?? true
+                }),
             gridProvider: provider(),
             onDragEnd: { [weak self] in self?.decisions.append($0) },
             scheduleDragEnd: { [weak self] fire in
@@ -267,6 +280,49 @@ final class DragTrackerTests: XCTestCase {
     }
 
     // MARK: Drag-end decisions
+
+    /// The Features switch can turn drag-out off without changing the
+    /// drag gesture itself: a long title-bar drag still tracks, then
+    /// snaps back at the release instead of releasing the slot.
+    func testDragOutDisabledTurnsALongTitleBarDragIntoASnapback() {
+        let tiled = CGRect(x: 0, y: 400, width: 500, height: 400)
+        tile(1, .topLeft, frame: tiled)
+        tracker.handleChange(id: 1, frame: tiled)
+        now += TimeInterval(5)
+        dragOutEnabled = false
+
+        tracker.mousePressed(at: CGPoint(x: 250, y: 790))
+        tracker.mouseDragged()
+        tracker.handleChange(
+            id: 1, frame: CGRect(x: 300, y: 800, width: 500, height: 400))
+        tracker.mouseLifted()
+
+        XCTAssertEqual(
+            decisions, [.snapback(1)],
+            "a disabled drag-out never releases the slot")
+    }
+
+    /// The shared-edge switch stops the live splitter commit but keeps the
+    /// mouse-up reassert: the stored split wins and the dragged window
+    /// snaps back under it.
+    func testEdgeResizeDisabledCommitsNoSplitterButStillReasserts() {
+        let tiled = CGRect(x: 0, y: 400, width: 500, height: 400)
+        armBaseline(1, .topLeft, frame: tiled)
+        edgeResizeEnabled = false
+        tracker.mousePressed(at: CGPoint(x: 250, y: 400)) // the bottom edge
+        tracker.mouseDragged()
+
+        tracker.handleChange(
+            id: 1, frame: CGRect(x: 0, y: 400, width: 500, height: 320))
+
+        XCTAssertEqual(
+            grid(), GridLayout(),
+            "a disabled resize commits no splitter fraction")
+        tracker.mouseLifted()
+        XCTAssertEqual(
+            decisions, [.resize(1)],
+            "the release still reasserts, and the controller snaps to the stored grid")
+    }
 
     func testEdgeDragEmitsResizeOnMouseUp() {
         // The tracker decides only: an edge drag commits the splitter
