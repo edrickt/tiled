@@ -13,3 +13,9 @@ build/
 .pi/
 
 .worktrees/
+
+# Local specs, audits, and scratch notes (docs/agents/issue-tracker.md).
+.scratch/
+docs/superpowers/
+todo.md
+/usage
