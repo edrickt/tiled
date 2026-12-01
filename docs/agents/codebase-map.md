@@ -1,6 +1,6 @@
 # tiled codebase map
 
-Verified against `bc467d7` plus the uncommitted Features-tab change (2026-12-01). Native macOS window manager: a SwiftPM executable (`main.swift` -> `AppDelegate`) that tiles windows into quarters or sixths with global hotkeys; the abstraction to learn first is the canvas (`TilingSpace`), one display's one Mission Control Space, driven by `TilingController` through the `WindowGateway` seam.
+Verified against `f208ddd` (2026-12-01). Native macOS window manager: a SwiftPM executable (`main.swift` -> `AppDelegate`) that tiles windows into quarters or sixths with global hotkeys; the abstraction to learn first is the canvas (`TilingSpace`), one display's one Mission Control Space, driven by `TilingController` through the `WindowGateway` seam.
 
 Maintenance: after adding, moving, or deleting a source file, update the File index and bump `Verified against` to the commit you checked.
 

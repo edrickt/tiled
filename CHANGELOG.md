@@ -6,6 +6,22 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-01
+
+### Added
+
+- A Features tab in Settings turns five optional behaviors on or off: the
+  title-bar double-click expand gesture, reflow and which neighbour wins when
+  both flanks could grow, drag-out untile, shared-edge resizing, and the
+  default layout for new canvases. Every switch persists and defaults to the
+  shipped behavior.
+
+### Changed
+
+- Fresh canvases start in the layout chosen in Settings → Features (Quarters
+  by default). Canvases already on screen keep their stored layout; the next
+  launch starts every canvas in the default.
+
 ## [1.5.5] - 2026-11-30
 
 ### Fixed
