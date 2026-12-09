@@ -77,13 +77,13 @@ Maintenance: after adding, moving, or deleting a source file, update the File in
 
 ## Tests
 
-Suites live in `Tests/tiledTests/` (81 files, 1293 tests on the current tree). The hermetic suite needs no AX grant, no display, and no runloop; it drives the engine through `FakeWindowGateway.swift`, `TilingSpaceHarness.swift`, and `ControllerHarness.swift`, with `LiveGatewayFakes.swift` covering the live adapter's hermetic seam.
+Suites live in `Tests/tiledTests/` (83 files, 1315 tests on the current tree). The hermetic suite needs no AX grant, no display, and no runloop; it drives the engine through `FakeWindowGateway.swift`, `TilingSpaceHarness.swift`, and `ControllerHarness.swift`, with `LiveGatewayFakes.swift` covering the live adapter's hermetic seam.
 
 | Layer | Suites |
 |---|---|
 | Canvas engine | `TilingSpaceTests`, `TilingStateTests`, `GridLayoutTests`, `MatrixCrossCheckTests`, `ReflowTests`, `UndoIntegrityTests`, `ExpandToggleTests` |
 | Coordinator | `ControllerGatewayTests`, `ControllerBulkOperationTests`, `CanvasDirectoryTests`, `CanvasSurfaceTests`, `WindowRegisterTests`, `WindowBirthTests`, `ReassertPlanTests` |
-| AX seam | `AXLivenessTests`, `AXWriteTests`, `AXConversionTests`, `AXFocusFallbackTests`, `LiveGatewayWiringTests`, `LiveGatewayMappingTests`, `FakeGatewayFidelityTests`, `HandleIdentityTests`, `ObservationRegistryTests`, `FrameWriterTests` |
+| AX seam | `AccessibilityRearmTests`, `AXLivenessTests`, `AXWriteTests`, `AXConversionTests`, `AXFocusFallbackTests`, `LiveGatewayWiringTests`, `LiveGatewayMappingTests`, `FakeGatewayFidelityTests`, `HandleIdentityTests`, `ObservationRegistryTests`, `FrameWriterTests` |
 | Hotkeys and settings | `HotkeyServiceTests`, `HotkeyBindingTests`, `HotkeyRecorderTests`, `ShortcutParkTests`, `Shortcuts*Tests`, `SettingsShortcutsRebuildTests`, `SettingsFeaturesTabTests`, `RecorderButton*Tests` |
 | Menu and status | `MenuModelTests`, `MenuReadsTests`, `MenuTextTests`, `MenuBarCharacterizationTests`, `StatusIconTests`, `SlotPreviewRenderingTests` |
 | Displays and Spaces | `DisplayIdentityTests`, `PerMonitorTests`, `ScreenOwnershipTests`, `SpaceIndependenceTests`, `LidSleepWakeTests` |

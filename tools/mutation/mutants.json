@@ -950,8 +950,8 @@
  [
   "LiveWindowGateway.swift",
   "pruning a pid leaks its runloop source",
-  "        observerDriver.removeRunLoopSource(observer)",
-  "        _ = observer"
+  "        guard let observer = observers[pid] else { return }\n        observerDriver.removeRunLoopSource(observer)",
+  "        guard let observer = observers[pid] else { return }\n        _ = observer"
  ],
  [
   "LiveWindowGateway.swift",

@@ -416,6 +416,20 @@ final class LiveWindowGateway: WindowGateway {
     /// clicks); production creates the tap at session level.
     private let titleBarTapFactory:
         (CGEventTapCallBack, CGEventMask, UnsafeMutableRawPointer?) -> CFMachPort?
+    /// Runs a closure after a delay on the main queue. Injected so the
+    /// birth-subscription retry is testable without waiting.
+    private let scheduleRetry: (TimeInterval, @escaping () -> Void) -> Void
+    /// The Accessibility trust probe. Injected so the pre-trust gate on the
+    /// birth retry is testable; production asks TCC.
+    private let trustProbe: () -> Bool
+    /// Retry attempts already spent per pid on a failed birth
+    /// subscription, and the pids with a retry in flight. The pending set
+    /// keeps one timer per pid; the attempts bound the whole sequence.
+    private var creationRetryAttempts: [pid_t: Int] = [:]
+    private var creationRetryPending: Set<pid_t> = []
+    /// Delays before each retry of a failed birth subscription: an app
+    /// that is still launching usually answers within a few seconds.
+    static let creationRetryDelays: [TimeInterval] = [0.25, 1.0, 3.0]
 
     init(
         observerDriver: AXObserverDriver = LiveAXObserverDriver(),
@@ -449,7 +463,12 @@ final class LiveWindowGateway: WindowGateway {
                 tap: .cgSessionEventTap, place: .headInsertEventTap,
                 options: .defaultTap, eventsOfInterest: $1, callback: $0,
                 userInfo: $2)
-        }
+        },
+        scheduleRetry: @escaping (TimeInterval, @escaping () -> Void) -> Void = {
+            delay, work in
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+        },
+        trustProbe: @escaping () -> Bool = { LiveWindowGateway.isTrusted }
     ) {
         self.observerDriver = observerDriver
         self.frontmostPID = frontmostPID
@@ -457,6 +476,8 @@ final class LiveWindowGateway: WindowGateway {
         self.ownProcessID = ownProcessID
         self.windowList = windowList
         self.titleBarTapFactory = titleBarTapFactory
+        self.scheduleRetry = scheduleRetry
+        self.trustProbe = trustProbe
         self.spaceTable = spaceTable
         self.existingSpacesTable = existingSpacesTable
         self.now = now
@@ -471,6 +492,9 @@ final class LiveWindowGateway: WindowGateway {
                 NSWorkspace.applicationUserInfoKey
             ] as? NSRunningApplication
             self?.retargetFocusObserver(to: activated)
+            if let pid = activated?.processIdentifier {
+                self?.appActivated(pid: pid)
+            }
         }
         appTerminationObserver = workspaceNotifications.addObserver(
             forName: NSWorkspace.didTerminateApplicationNotification,
@@ -963,6 +987,8 @@ final class LiveWindowGateway: WindowGateway {
         let keys = registry.forget(pid: pid)
         creationAppElements[pid] = nil
         creationSeenTokens[pid] = nil
+        creationRetryAttempts[pid] = nil
+        creationRetryPending.remove(pid)
         guard let observer = observers[pid] else { return }
         observerDriver.removeRunLoopSource(observer)
         observers[pid] = nil
@@ -1149,12 +1175,25 @@ final class LiveWindowGateway: WindowGateway {
         subscribeCreations(for: pid)
     }
 
+    /// An app became frontmost: the one cheap moment to heal a birth
+    /// subscription that failed at launch (the app's AX server was not
+    /// answering yet) and ran out of retries. An app whose subscription is
+    /// live is a no-op: `subscribeCreations` dedupes through the registry.
+    func appActivated(pid: pid_t) {
+        guard pid > 0 else { return }
+        subscribeCreations(for: pid)
+    }
+
     /// Subscribes one app's app element to window-creation on its shared
     /// observer, reusing the registry: the same begin/finish shape as
     /// `observe`, with the app element in place of a window element and
     /// the creation notification in place of move/resize/destroy. Tiled's
     /// own pid is rejected here, the one place both subscription paths
     /// pass through: the app's own windows are never births.
+    ///
+    /// A failed attempt schedules a bounded retry (see
+    /// `creationRetryDelays`): an app that is still launching often cannot
+    /// answer its first AX call, and nothing else would try again.
     private func subscribeCreations(for pid: pid_t) {
         guard creationHandler != nil, pid > 0, pid != ownProcessID() else {
             return
@@ -1177,6 +1216,8 @@ final class LiveWindowGateway: WindowGateway {
         creationAppElements[pid] = appElement
         switch registry.begin(key: key, pid: pid) {
         case .skip:
+            // Registered already (or an attempt is in flight): only the
+            // baseline needed work, so there is nothing to retry.
             return
         case .createObserver:
             let result = observerDriver.createObserver(
@@ -1192,12 +1233,15 @@ final class LiveWindowGateway: WindowGateway {
                 NSLog(
                     "tiled: AXObserverCreate failed for pid %d (%d)", pid,
                     result.status.rawValue)
+                scheduleCreationRetry(for: pid)
                 return
             }
             observers[pid] = newObserver
             observerDriver.addRunLoopSource(newObserver)
-            registerCreations(
-                on: newObserver, appElement: appElement, pid: pid, key: key)
+            noteCreationOutcome(
+                registerCreations(
+                    on: newObserver, appElement: appElement, pid: pid, key: key),
+                pid: pid)
         case .register:
             guard let observer = observers[pid] else {
                 // The registry believed this pid had an observer and the
@@ -1205,33 +1249,70 @@ final class LiveWindowGateway: WindowGateway {
                 // creates one instead of failing here forever.
                 registry.finish(
                     key: key, pid: pid, outcome: .observerUnavailable)
+                scheduleCreationRetry(for: pid)
                 return
             }
-            registerCreations(
-                on: observer, appElement: appElement, pid: pid, key: key)
+            noteCreationOutcome(
+                registerCreations(
+                    on: observer, appElement: appElement, pid: pid, key: key),
+                pid: pid)
+        }
+    }
+
+    /// A landed registration ends the retry sequence; a failed one
+    /// schedules the next attempt.
+    private func noteCreationOutcome(_ registered: Bool, pid: pid_t) {
+        if registered {
+            creationRetryAttempts[pid] = nil
+            creationRetryPending.remove(pid)
+        } else {
+            scheduleCreationRetry(for: pid)
+        }
+    }
+
+    /// Schedules the next birth-subscription retry for `pid` unless one is
+    /// already in flight or the bounded sequence is spent. A retry that
+    /// fires after the app quit (`pruneObserver` clears the pending mark)
+    /// does nothing.
+    private func scheduleCreationRetry(for pid: pid_t) {
+        // Pre-trust every attempt fails by definition; the grant re-runs
+        // the whole sweep (`observeWindowCreations`), so a timer would only
+        // repeat the failure against every running app.
+        guard trustProbe(), !creationRetryPending.contains(pid) else { return }
+        let attempt = creationRetryAttempts[pid, default: 0]
+        guard attempt < Self.creationRetryDelays.count else { return }
+        creationRetryAttempts[pid] = attempt + 1
+        creationRetryPending.insert(pid)
+        scheduleRetry(Self.creationRetryDelays[attempt]) { [weak self] in
+            guard let self, self.creationRetryPending.remove(pid) != nil else {
+                return
+            }
+            self.subscribeCreations(for: pid)
         }
     }
 
     /// Registers the creation notification for one app element, then
     /// reports how the attempt ended. Only a landed registration routes
     /// births; a window whose app element could not be registered stays
-    /// retryable through the launch observer and the next subscribe.
+    /// retryable through the retry timer, the next activation, and the
+    /// next subscribe. Returns whether the registration landed.
     private func registerCreations(
         on observer: AXObserverHandle, appElement: AXUIElement?, pid: pid_t,
         key: UInt
-    ) {
+    ) -> Bool {
         let status = observerDriver.addNotification(
             kAXWindowCreatedNotification as String, to: observer,
             element: appElement)
-        if !ObservationRegistry.addSucceeded(status) {
+        let landed = ObservationRegistry.addSucceeded(status)
+        if !landed {
             NSLog(
                 "tiled: could not observe window creation on pid %d (%d)",
                 pid, status.rawValue)
         }
         registry.finish(
             key: key, pid: pid,
-            outcome: ObservationRegistry.addSucceeded(status)
-                ? .registered : .registrationFailed)
+            outcome: landed ? .registered : .registrationFailed)
+        return landed
     }
 
     /// Baselines one app's currently open windows, so only later
@@ -1804,7 +1885,7 @@ final class LiveWindowGateway: WindowGateway {
         return NSRunningApplication(processIdentifier: pid)?.localizedName
     }
 
-    var isTrusted: Bool { Self.isTrusted }
+    var isTrusted: Bool { trustProbe() }
 
     func registerAccessibilityInterest() {
         // Prompt:false, so the explainer window asks in the product's own
@@ -1841,6 +1922,47 @@ final class LiveWindowGateway: WindowGateway {
     func observeTitleBarDoubleClicks(_ onDoubleClick: @escaping (WindowHandle) -> Void) {
         titleBarDoubleClickHandler = onDoubleClick
         installTitleBarTapIfNeeded()
+    }
+
+    /// Accessibility came back after a revoke: everything armed against the
+    /// old grant is suspect, so it is rebuilt from the state the adapter
+    /// already holds. The title-bar tap is dropped and reinstalled (a tap
+    /// the system disabled with the grant never fires again, and the
+    /// install guard would otherwise keep it), the focus observer is
+    /// retargeted, every per-pid observer is retired and re-created, the
+    /// observed windows are re-registered from their stored handlers, and
+    /// the birth subscriptions run again. Hotkeys are not touched: Carbon
+    /// registrations never depended on the grant.
+    func rearmAfterTrustRegained() {
+        swallowTitleBarMouseUp = false
+        lastTitleBarDownTime = nil
+        tearDownTitleBarTap()
+        installTitleBarTapIfNeeded()
+
+        releaseFocusObserver()
+        focusMemo.clear()
+        retargetFocusObserver()
+
+        let observed = bindings
+            .filter { $0.value.observedKey != nil }
+            .sorted { $0.key.id < $1.key.id }
+        for observer in observers.values {
+            observerDriver.removeRunLoopSource(observer)
+        }
+        observers = [:]
+        registry = ObservationRegistry()
+        creationAppElements = [:]
+        creationRetryAttempts = [:]
+        creationRetryPending = []
+        for (handle, binding) in observed {
+            observe(
+                handle, onChange: binding.changeHandler ?? {},
+                onDestroyed: binding.destructionHandler ?? {})
+        }
+        guard creationHandler != nil else { return }
+        for pid in runningProcessIDs() {
+            subscribeCreations(for: pid)
+        }
     }
 
     func setTitleBarDoubleClicksEnabled(_ enabled: Bool) {

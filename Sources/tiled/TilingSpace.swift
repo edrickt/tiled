@@ -2044,13 +2044,22 @@ struct TilingSpace {
         // each window now sits at its slot-sized floating frame with no
         // record, so re-observe it there and pair it with its dissolved
         // slot. The undo then retiles the live window back into place.
+        // Ids the re-observation kept: the register still names them for
+        // their handle (see below), so the coordinator must not forget them.
+        var reobserved: Set<WindowID> = []
         if !chapter.isEmpty {
             var snapshot: [EvictedWindow] = []
             for (slot, id) in chapter {
                 guard let handle = handles[id],
                       let frame = context.gateway.frame(of: handle)
                 else { continue }
+                // The register answers from the canvas table, which still
+                // holds this action's pre-dissolve records (the canvas under
+                // edit is a copy), so it may hand back the id the handle
+                // already wears. That id stays registered: forgetting it
+                // would leave a record here with no handle mapping.
                 let fresh = context.allocateID(handle)
+                if fresh == id { reobserved.insert(id) }
                 // Re-observed for the undo chapter, not re-tiled: keep any
                 // deferred off-Space restore so the swipe back still lands it.
                 records[fresh] = WindowRecord(handle: handle, preTileFrame: frame)
@@ -2073,7 +2082,7 @@ struct TilingSpace {
                 trimUndoStack()
             }
         }
-        outcome.forget = chapter.values.map { $0 }
+        outcome.forget = chapter.values.filter { !reobserved.contains($0) }
         return outcome
     }
 

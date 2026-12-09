@@ -495,60 +495,80 @@ final class DisplayIdentityTests: XCTestCase {
             "nothing deferred, so no canvas is marked for a later reassert")
     }
 
-    /// A canvas established with the OS withholding the Space id keys
-    /// `(screen, nil)`. Once its display is unplugged that canvas is
-    /// invisible: a hotkey must defer rather than lay the window out
-    /// against the main display's frame, and replug must reassert it.
-    func testHotkeyOnAWithheldCanvasOfAnUnpluggedDisplayDefersThenReassertsOnReplug() {
+    /// An unplugged display's canvas is kept for replug, but the OS moves
+    /// its windows onto an attached display. A slot request on such a window
+    /// re-homes it by its live frame: the absent canvas releases the record
+    /// without a write, and the window tiles on the display it is on.
+    func testSlotRequestOnAWindowOfAnUnpluggedDisplayRehomesItToTheAttachedDisplay() {
         var current = [Self.left, Self.right]
         let gateway = FakeWindowGateway()
         // No Space ids are named, so each display's canvas is its
         // per-display fallback: (screen, nil).
         let controller = makeController(gateway: gateway, screens: { current })
-        let withheld = TilingSpaceKey(screen: Self.right.id, space: nil)
+        let absent = TilingSpaceKey(screen: Self.right.id, space: nil)
+        let attached = TilingSpaceKey(screen: Self.left.id, space: nil)
 
         let rightHandle = addWindow(
             CGRect(x: 2000, y: 100, width: 800, height: 600), to: gateway)
         controller.handle(slot: .topLeft)
-        let tiledFrame = gateway.frame(of: rightHandle)!
         XCTAssertEqual(
-            controller.canvas(for: withheld).state.occupant(of: .topLeft), rightHandle.id,
+            controller.canvas(for: absent).state.occupant(of: .topLeft), rightHandle.id,
             "the window tiled onto the display's withheld canvas")
 
-        // The right display goes away; its kept canvas must never be
-        // written in the dark.
+        // The right display goes away and the OS moves its window onto the
+        // remaining display.
         current = [Self.left]
         screenChange()
-
-        // A hotkey still resolves the window's own (now unplugged)
-        // canvas, and that canvas is not visible.
+        gateway.simulateChange(
+            rightHandle, to: CGRect(x: 300, y: 100, width: 800, height: 600))
         gateway.focused = rightHandle
         let receipt = controller.handle(slot: .topRight)
 
-        XCTAssertEqual(
-            gateway.frame(of: rightHandle), tiledFrame,
-            "an unplugged display's withheld canvas is not written")
-        XCTAssertTrue(receipt.performed, "a deferral is never a failure")
-        XCTAssertEqual(
-            receipt.announcement,
-            "That Space isn't visible yet: the change will apply when you return to it.")
-        XCTAssertEqual(
-            controller.canvas(for: withheld).state.slot(of: rightHandle.id), .topRight,
-            "the deferred placement stands on the kept canvas")
-        XCTAssertTrue(
-            controller.isMarkedStale(withheld),
-            "the deferred write leaves the kept canvas marked stale for the reassert")
-
-        // Replug: the kept canvas reasserts against the restored display.
-        current = [Self.left, Self.right]
-        screenChange()
+        XCTAssertTrue(receipt.performed)
+        XCTAssertNil(receipt.announcement, "the request performed, it did not defer")
         XCTAssertEqual(
             gateway.frame(of: rightHandle),
-            GridLayout().rect(for: .topRight, in: Self.right.visibleFrame),
-            "replug reasserts the kept canvas against the restored display")
-        XCTAssertFalse(
-            controller.isMarkedStale(withheld),
-            "the replug reassert clears the stale mark")
+            GridLayout().rect(for: .topRight, in: Self.left.visibleFrame),
+            "the window tiles on the display it now sits on")
+        let rehomedID = controller.registeredID(for: rightHandle)
+        XCTAssertNotNil(rehomedID)
+        XCTAssertEqual(
+            controller.canvas(for: attached).state.slot(of: rehomedID ?? 0), .topRight)
+        XCTAssertNil(
+            controller.canvas(for: absent).state.slot(of: rightHandle.id),
+            "the absent display's canvas let the window go")
+
+        // Replug: the re-homed window is not dragged back to the old tile.
+        let tiled = gateway.frame(of: rightHandle)
+        current = [Self.left, Self.right]
+        screenChange()
+        XCTAssertEqual(gateway.frame(of: rightHandle), tiled)
+    }
+
+    /// The absent canvas's other windows stay listed so they are reachable
+    /// until the display returns, and the canvas keeps its state for replug.
+    func testManageListKeepsWindowsOfAnUnpluggedDisplayReachable() {
+        var current = [Self.left, Self.right]
+        let gateway = FakeWindowGateway()
+        let controller = makeController(gateway: gateway, screens: { current })
+        let absent = TilingSpaceKey(screen: Self.right.id, space: nil)
+
+        let rightHandle = addWindow(
+            CGRect(x: 2000, y: 100, width: 800, height: 600), to: gateway)
+        controller.handle(slot: .topLeft)
+        let id = rightHandle.id
+
+        current = [Self.left]
+        screenChange()
+
+        let rows = controller.tiledWindowsInfo
+        XCTAssertEqual(rows.map(\.id), [id], "the absent display's window is listed")
+        XCTAssertEqual(rows.first?.screenName, "Disconnected display")
+
+        let receipt = controller.untile(window: id)
+        XCTAssertTrue(receipt.performed, "its row can untile it")
+        XCTAssertNil(controller.canvas(for: absent).state.slot(of: id))
+        XCTAssertTrue(controller.tiledWindowsInfo.isEmpty)
     }
 
     /// With no displays at all the canvas is genuinely display-less

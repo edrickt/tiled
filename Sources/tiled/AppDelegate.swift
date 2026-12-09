@@ -44,8 +44,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// without this the menu bar can keep describing the app the user
     /// just left until the next tile.
     private var activationObserver: NSObjectProtocol?
+    /// Remembers a revoke seen while running, so the next grant rebuilds
+    /// what the old grant armed (see `TrustRearmGate`).
+    private var trustRearmGate = TrustRearmGate()
+    /// macOS posts this distributed notification when any app's
+    /// Accessibility trust changes, which is the only signal a revoke and
+    /// regrant between two activations leaves.
+    private var trustChangeObserver: NSObjectProtocol?
 
     deinit {
+        if let trustChangeObserver {
+            DistributedNotificationCenter.default().removeObserver(trustChangeObserver)
+        }
         if let activationObserver {
             NSWorkspace.shared.notificationCenter.removeObserver(activationObserver)
         }
@@ -70,8 +80,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // there is forwarded to Settings: its permission rows otherwise
         // re-probe only on show(), and the two surfaces would describe
         // different worlds.
-        menuBar.onTrustChange = { [weak self] _ in
+        menuBar.onTrustChange = { [weak self] trusted in
             self?.settingsController?.permissionStateDidChange()
+            self?.accessibilityTrustDidChange(trusted)
+        }
+        trustChangeObserver = DistributedNotificationCenter.default().addObserver(
+            forName: NSNotification.Name("com.apple.accessibility.api"),
+            object: nil, queue: .main
+        ) { [weak self] _ in
+            // The system updates its trust answer slightly after posting;
+            // read it on the next turn, from a fresh TCC query.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                self?.menuBar.trustMayHaveChanged()
+                self?.menuBar.refresh()
+            }
         }
         activationObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didActivateApplicationNotification,
@@ -271,6 +293,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // hotkey registration pass now: its failure rows and the
             // guide's live combos are only refreshed on show() otherwise.
             settingsController?.hotkeysDidStart()
+        }
+    }
+
+    /// One observed trust flip while running. A revoke is remembered; the
+    /// grant that follows rebuilds the AX plumbing the old grant armed. The
+    /// first-ever grant is `start()`'s job, so a flip before the hotkey
+    /// service exists does nothing here, and the hotkey service itself is
+    /// never rebuilt: Carbon registrations do not depend on the grant.
+    private func accessibilityTrustDidChange(_ trusted: Bool) {
+        if trustRearmGate.observe(trusted: trusted, started: hotkeys != nil) {
+            controller.rearmAfterTrustRegained()
+            menuBar.refresh()
         }
     }
 
@@ -560,5 +594,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 enum AppStartAfterActivation {
     static func shouldStart(isTrusted: Bool, hotkeysStarted: Bool) -> Bool {
         isTrusted && !hotkeysStarted
+    }
+}
+
+/// Decides when a trust grant must rebuild the Accessibility plumbing. Only
+/// a revoke observed after tiling started arms it: the first grant is
+/// handled by `start()`, and a grant with no preceding revoke has nothing
+/// stale to replace. One rebuild per revoke, however many flips repeat.
+struct TrustRearmGate {
+    private var lostWhileRunning = false
+
+    /// Reports one trust observation; true means rebuild now.
+    mutating func observe(trusted: Bool, started: Bool) -> Bool {
+        guard started else { return false }
+        if !trusted {
+            lostWhileRunning = true
+            return false
+        }
+        let rearm = lostWhileRunning
+        lostWhileRunning = false
+        return rearm
     }
 }

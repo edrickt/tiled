@@ -239,7 +239,10 @@ tell you which app took it.
   onto the visible Space. Swiping back re-asserts that Space against the new
   bounds. A display that disappears keeps its canvas: its last geometry,
   splitters, and undo history survive unplugged, and nothing is written to
-  it until it returns and is re-asserted.
+  it until it returns and is re-asserted. The OS moves that display's windows
+  onto a remaining display; they stay in the manage list under "Disconnected
+  display", and a slot key pressed on one re-homes it onto the display it now
+  sits on.
 - Some apps refuse programmatic resizing. When that happens the window is
   left alone and the menu says which app refused, so state and screen never
   silently disagree.

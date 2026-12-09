@@ -378,6 +378,13 @@ final class TilingController {
             features.titleBarDoubleClickExpand())
     }
 
+    /// Accessibility returned after a revoke while the app ran: the gateway
+    /// rebuilds the tap, observers, and birth subscriptions the old grant
+    /// armed. See `AppDelegate.accessibilityTrustDidChange`.
+    func rearmAfterTrustRegained() {
+        gateway.rearmAfterTrustRegained()
+    }
+
     /// One title-bar double-click, resolved to its window by the gateway.
     /// The action is the `⌥⇧⏎` toggle for that window rather than whatever
     /// holds keyboard focus. The gesture has no caller to return a receipt
@@ -509,7 +516,10 @@ final class TilingController {
         }
         // Claim only once the key has a slot in the requester's canvas:
         // an inert press must not hand a strange window to this canvas.
-        let id = target.liveID ?? register.claim(target.handle, on: target.key)
+        // `claim` reuses the id when the window's record already lives on
+        // this canvas, and releases a record left on an absent display's
+        // canvas when the request re-homes the window here.
+        let id = register.claim(target.handle, on: target.key)
         return place(slot: slot, requester: target.handle, id: id, on: target.key)
     }
 
@@ -560,7 +570,7 @@ final class TilingController {
         // own canvas holds, so this is the slot-key body without a second
         // resolve (which would sweep liveness for every tiled record
         // again, right after the first sweep).
-        let id = target.liveID ?? register.claim(target.handle, on: target.key)
+        let id = register.claim(target.handle, on: target.key)
         return place(slot: slot, requester: target.handle, id: id, on: rowCanvas)
     }
 
@@ -2048,6 +2058,17 @@ final class TilingController {
                     screen: key.screen, screenName: screenName(for: key)))
             }
         }
+        // A display that is gone keeps its canvas for its return, but its
+        // windows must stay reachable: the OS moved them onto an attached
+        // display, and a slot request re-homes one there.
+        for key in directory.absentKeys() {
+            let occupants = directory.storedCanvas(for: key)?.state.occupants ?? [:]
+            for (slot, id) in occupants.sorted(by: { $0.key.rawValue < $1.key.rawValue }) {
+                rows.append(TiledWindowInfo(
+                    id: id, slot: slot, appName: appName(for: id),
+                    screen: key.screen, screenName: "Disconnected display"))
+            }
+        }
         return rows
     }
 
@@ -2207,7 +2228,7 @@ final class TilingController {
             owned: liveID.flatMap { directory.owner(of: $0) },
             frame: gateway.frame(of: handle),
             preTileFrame: liveID.flatMap { record(of: $0)?.preTileFrame })
-        let id = liveID ?? register.claim(handle, on: key)
+        let id = register.claim(handle, on: key)
         let wasExpanded = directory.storedCanvas(for: key)?.isExpanded(id) == true
         let outcome = directory.withCanvas(key) { canvas in
             canvas.attach(id, handle: handle)

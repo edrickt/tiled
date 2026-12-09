@@ -230,6 +230,14 @@ final class FakeWindowGateway: WindowGateway {
         titleBarDoubleClicksEnabled = enabled
     }
 
+    /// How many times the controller asked the adapter to rebuild its
+    /// Accessibility-dependent plumbing after a regrant.
+    private(set) var trustRearms = 0
+
+    func rearmAfterTrustRegained() {
+        trustRearms += 1
+    }
+
     /// Test control: simulates the tap resolving a title-bar double-click
     /// to `handle`, exactly as the live adapter delivers the gesture.
     func simulateTitleBarDoubleClick(on handle: WindowHandle) {

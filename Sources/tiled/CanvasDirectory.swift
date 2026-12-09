@@ -161,12 +161,18 @@ final class CanvasDirectory {
     }
 
     /// Canvas for a tiling request: an owned canvas wins (a tiled window
-    /// never migrates mid-session), else the display showing the live
-    /// frame, else the pre-tile frame's display, else the focused canvas.
+    /// never migrates mid-session) while its display is attached, else the
+    /// display showing the live frame, else the pre-tile frame's display,
+    /// else the focused canvas. A canvas whose display is absent cannot
+    /// be written, and the OS has moved its windows onto an attached
+    /// display, so the request re-homes the window by its live frame; the
+    /// absent canvas keeps its other state for the display's return.
     func keyForRequester(
         owned: TilingSpaceKey?, frame: CGRect?, preTileFrame: CGRect?
     ) -> TilingSpaceKey {
-        if let owned { return healedWithheldCanvas(owned) }
+        if let owned, isDisplayAttached(owned.screen) {
+            return healedWithheldCanvas(owned)
+        }
         if let frame, let info = screenInfo(for: frame) {
             return key(for: info.id)
         }
@@ -325,6 +331,19 @@ final class CanvasDirectory {
             }
         }
         return keys
+    }
+
+    /// Canvases of displays that are no longer attached and still hold
+    /// windows or chapters, in stable display + Space order. They are
+    /// never written, but the manage list enumerates them so their windows
+    /// stay reachable until the display returns or the window is re-homed.
+    func absentKeys() -> [TilingSpaceKey] {
+        spaces
+            .filter { key, canvas in
+                key.screen != nil && !isDisplayAttached(key.screen)
+                    && canvas.holdsAnything
+            }
+            .keys.sorted(by: Self.spaceOrder)
     }
 
     /// Whether `space` is the canvas the user can see right now.

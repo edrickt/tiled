@@ -94,6 +94,11 @@ protocol WindowGateway: AnyObject {
     /// the tap again when a handler is already subscribed. The Expand hotkey
     /// is a separate action and is unaffected.
     func setTitleBarDoubleClicksEnabled(_ enabled: Bool)
+    /// Accessibility trust returned after a revoke while the app ran: drop
+    /// and rebuild the title-bar tap, focus tracking, window observers, and
+    /// birth subscriptions the old grant armed. Idempotent, and hotkey
+    /// registrations are never touched.
+    func rearmAfterTrustRegained()
     /// Brings the window forward without disturbing layout.
     func focus(_ handle: WindowHandle)
     /// Raises the window above its siblings without focusing it: the
