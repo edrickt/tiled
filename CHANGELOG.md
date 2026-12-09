@@ -6,6 +6,22 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.6.1] - 2026-12-08
+
+### Fixed
+
+- Untile All followed by Undo left the restored windows unregistered, so
+  they no longer tiled or responded to shortcuts. Undo now re-registers them.
+- Windows on an unplugged display's canvas were unreachable. They now
+  re-home through slot keys, and the manage list shows them under
+  "Disconnected display".
+- The window-creation subscription now retries (0.25s, 1s, 3s) and
+  re-subscribes when an app activates, so new windows are no longer missed
+  when an app registers late.
+- The title-bar tap, focus tracking, and creation observers re-arm after
+  Accessibility is revoked and granted again, instead of staying dead until
+  relaunch.
+
 ## [1.6.0] - 2026-12-01
 
 ### Added
