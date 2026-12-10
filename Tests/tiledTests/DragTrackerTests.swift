@@ -1672,9 +1672,10 @@ final class DragTrackerTests: XCTestCase {
     }
 
     func testButtonUpResizeTickMovesNoSplitter() {
-        // A programmatic resize carries no hand: the baseline advances,
-        // but no splitter moves and no reassert arms, so the next
-        // mouse-up decides nothing.
+        // A programmatic resize carries no hand: no splitter moves and no
+        // mouse-up reassert arms. The slot is still owed (the repair the
+        // next section covers), but the grid must never follow a frame the
+        // app chose.
         isDown = false
         tile(1, .topLeft, frame: CGRect(x: 0, y: 400, width: 500, height: 400))
         armBaseline(1, .topLeft, frame: CGRect(x: 0, y: 400, width: 500, height: 400))
@@ -1726,5 +1727,112 @@ final class DragTrackerTests: XCTestCase {
         tracker.mouseLifted()
 
         XCTAssertEqual(decisions, [], "a fullscreen landing decides nothing")
+    }
+
+    // MARK: App self-resize
+
+    func testButtonUpSizeChangeAsksForTheSlotBack() {
+        // The reported bug: Terminal drops a line when a tab bar goes away,
+        // and a tiled window's frame belongs to its slot. No hand is on the
+        // window, so no splitter moves — but the slot is still owed, once
+        // the app's own frames go quiet.
+        isDown = false
+        let slot = CGRect(x: 0, y: 400, width: 500, height: 400)
+        armBaseline(1, .topLeft, frame: slot)
+
+        var shrunk = slot
+        shrunk.size.height -= 20
+        tracker.handleChange(id: 1, frame: shrunk)
+
+        XCTAssertEqual(decisions, [], "the repair waits for the frames to go quiet")
+        XCTAssertEqual(grid(), GridLayout(), "a handless resize never moves a splitter")
+        XCTAssertEqual(dragEndFires.count, 1, "the quiet frame schedules the repair")
+
+        dragEndFires.last?()
+        XCTAssertEqual(decisions, [.selfResize(1)], "the slot is re-held, not reasserted")
+        XCTAssertEqual(grid(), GridLayout(), "and the grid still has not moved")
+    }
+
+    func testSelfResizeAnswerIsAccepted() {
+        // The app's answer to the repair is the size it can reach: a
+        // character-cell grid, or a minimum size. Accepting it is what
+        // stops an insistent app from being written to on every frame.
+        isDown = false
+        let slot = CGRect(x: 0, y: 400, width: 500, height: 400)
+        armBaseline(1, .topLeft, frame: slot)
+        var shrunk = slot
+        shrunk.size.height -= 20
+        tracker.handleChange(id: 1, frame: shrunk)
+        dragEndFires.last?()
+        XCTAssertEqual(decisions, [.selfResize(1)])
+
+        tracker.handleChange(id: 1, frame: shrunk) // the app answers
+
+        XCTAssertEqual(dragEndFires.count, 1, "an answered repair schedules nothing")
+        XCTAssertEqual(decisions, [.selfResize(1)], "and issues nothing")
+    }
+
+    func testSelfResizeUnderTheNoiseBoundIsRounding() {
+        // A few points of movement is the app absorbing its own write, not
+        // a resize: writing the slot rect again would draw it back.
+        isDown = false
+        let slot = CGRect(x: 0, y: 400, width: 500, height: 400)
+        armBaseline(1, .topLeft, frame: slot)
+        var rounded = slot
+        rounded.size.width -= 4
+
+        tracker.handleChange(id: 1, frame: rounded)
+
+        XCTAssertTrue(dragEndFires.isEmpty, "rounding under the noise bound repairs nothing")
+    }
+
+    func testSelfResizeRepairIsDroppedUnderAHand() {
+        // A button pressed before the beat ends owns the frame: writing a
+        // slot rect under the user's drag would fight it, and the drag's
+        // own reassert settles the slot afterwards.
+        isDown = false
+        let slot = CGRect(x: 0, y: 400, width: 500, height: 400)
+        armBaseline(1, .topLeft, frame: slot)
+        var shrunk = slot
+        shrunk.size.height -= 20
+        tracker.handleChange(id: 1, frame: shrunk)
+
+        isDown = true
+        dragEndFires.last?()
+
+        XCTAssertEqual(decisions, [], "a hand on the window drops the repair")
+    }
+
+    func testSettledWriteStopsExplainingASizeChange() {
+        // The echo radius is 32pt because apps round to their own grid, and
+        // a one-line Terminal shrink sits inside it. Past the settle window
+        // the write no longer explains the frame, so the app's new size must
+        // reach the repair path instead of being swallowed as our own tail.
+        let slot = CGRect(x: 0, y: 400, width: 500, height: 400)
+        tile(1, .topLeft, frame: slot)
+        tracker.handleChange(id: 1, frame: slot) // the write converges
+        now = now.addingTimeInterval(5) // the user closes a tab later
+        isDown = false
+        var shrunk = slot
+        shrunk.size.height -= 18
+
+        tracker.handleChange(id: 1, frame: shrunk)
+
+        XCTAssertEqual(dragEndFires.count, 1, "a settled size change is the app's geometry")
+        dragEndFires.last?()
+        XCTAssertEqual(decisions, [.selfResize(1)])
+    }
+
+    func testSettledWriteStillExplainsARepeatedFrame() {
+        // The other half of that rule: the app re-reporting the frame the
+        // write produced is a tail, not a resize.
+        let slot = CGRect(x: 0, y: 400, width: 500, height: 400)
+        tile(1, .topLeft, frame: slot)
+        tracker.handleChange(id: 1, frame: slot)
+        now = now.addingTimeInterval(5)
+
+        tracker.handleChange(id: 1, frame: slot)
+
+        XCTAssertTrue(dragEndFires.isEmpty, "the written frame stays an echo")
     }
 }

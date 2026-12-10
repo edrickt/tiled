@@ -91,6 +91,13 @@ final class DragTracker {
         /// A title-bar drag passed the untile distance: release the slot
         /// and leave the window where it was dropped.
         case untile(WindowID)
+        /// The app resized its own tiled window with no hand on it (a tab
+        /// bar appearing or disappearing, a content-driven resize, a zoom
+        /// the app performed): re-hold the window on its slot rect. One
+        /// window's write, never a canvas reassert: nobody dragged an
+        /// edge, so the splitters must not be re-derived from a frame the
+        /// app chose.
+        case selfResize(WindowID)
     }
 
     /// Reads live frames and resolves occupancy for the tracker.
@@ -119,7 +126,8 @@ final class DragTracker {
         /// commits require the hand: a resize-shaped tick with the button
         /// up is a programmatic change (a fullscreen animation, an app
         /// self-resize), which updates the diff baseline but never moves
-        /// a splitter or arms a reassert. Defaults to down so tests
+        /// a splitter. An app self-resize still owes its slot (see
+        /// `scheduleSelfResizeRepair`). Defaults to down so tests
         /// driving bare `handleChange` streams keep simulating hand
         /// drags; production wires the live button state.
         var isMouseDown: () -> Bool = { true }
@@ -543,6 +551,7 @@ final class DragTracker {
         lastKnownFrames[id] = frame
         cancelExpected(id)
         clearDrag(id)
+        clearSelfResizeRepair(id)
         pendingReasserts.remove(id)
         settleOverrides[id] = nil
         log("notif win\(id) fullscreen; swallowed")
@@ -556,6 +565,7 @@ final class DragTracker {
         lastKnownFrames[id] = nil
         expectedFrames[id] = nil
         settleOverrides[id] = nil
+        clearSelfResizeRepair(id)
         clearDrag(id)
         pendingReasserts.remove(id)
     }
@@ -695,6 +705,18 @@ final class DragTracker {
         guard var entry = expectedFrames[id] else { return .live }
 
         if Self.framesClose(entry.frame, frame, tolerance: Self.echoTolerance) {
+            if !entry.settled, context.now().timeIntervalSince(entry.date) > Self.staleWrite {
+                // A frame arriving this long after a write that never drew
+                // a single tick is not that write landing: an app that
+                // absorbs a frame silently (Terminal rounds to character
+                // cells and often emits nothing) only speaks again when it
+                // decides to. Outside this radius the stale rule already
+                // says the same thing; inside it, judging the frame live is
+                // what lets an app's own one-line shrink reach the repair.
+                expectedFrames[id] = nil
+                log("echo win\(id) stale-in-band; live")
+                return .live
+            }
             if entry.settled, context.now().timeIntervalSince(entry.date) > Self.settleWindow {
                 // Settling is over, but this tick already proved close:
                 // swallow it against the target rather than falling into the
@@ -702,6 +724,16 @@ final class DragTracker {
                 // any tail offset as a takeover.
                 expectedFrames[id] = nil
                 log("echo win\(id) settle-expired")
+                // A size change this long after the write is not its tail:
+                // the app chose a new frame (a tab bar appearing or going
+                // away, a content-driven resize), and one that stays inside
+                // the echo radius would otherwise be swallowed as our own
+                // geometry and never reach the self-resize repair. A repeat
+                // of the frame the write produced stays an echo.
+                if let previous = lastKnownFrames[id], previous.size != frame.size {
+                    log("echo win\(id) settle-expired size change; live")
+                    return .live
+                }
                 return .echo(tracksOrigin: true)
             }
             let wasSettled = entry.settled
@@ -928,12 +960,16 @@ final class DragTracker {
         settleOverrides[id] = nil // a new edge movement supersedes a stale arm
         guard context.isMouseDown() else {
             // Button-up edge movement is programmatic: a fullscreen
-            // animation mid-flight, an app self-resize. The baseline
-            // already advanced in `handleChange`, but no splitter moves
-            // and no reassert arms. An in-flight title-bar drag stands:
+            // animation mid-flight, an app self-resize. No splitter
+            // moves: nobody dragged an edge, so the grid must not follow
+            // a frame the app chose. An in-flight title-bar drag stands:
             // only a fullscreen frame supersedes a gesture (see
             // `swallowFullscreen`).
-            log("resize win\(id) button up; baseline only")
+            log("resize win\(id) button up; no splitter")
+            // The slot still owns the frame, so the app's own resize is
+            // repaired once its frames go quiet — the same handless-move
+            // answer, for the one gesture the loop used to leave alone.
+            scheduleSelfResizeRepair(windowID: id, from: old, to: new)
             return false
         }
         guard let slot = context.slotOf(id) else { return false }
@@ -990,6 +1026,92 @@ final class DragTracker {
             return Set(occupantsOf(space).keys)
         }
         return Set(context.occupants().keys)
+    }
+
+    // MARK: App self-resize repair
+
+    /// One app-chosen frame change and the slot it still owes the window.
+    /// A pending entry waits out the drag-end debounce (the same beat a
+    /// title-bar drag end waits: the app's own frames have gone quiet),
+    /// and `repairedAt` holds the moment the repair write went out, so the
+    /// app's answer to it — the size it can actually reach — is accepted
+    /// rather than written over.
+    private struct SelfResizeRepair {
+        /// Cancels the pending repair (a newer tick superseded it, or the
+        /// window left the canvas).
+        var cancel: (() -> Void)?
+        /// When the last repair write was issued, nil while one is only
+        /// scheduled.
+        var repairedAt: Date?
+    }
+
+    private var selfResizeRepairs: [WindowID: SelfResizeRepair] = [:]
+
+    /// How long after a repair write the app's next self-resize counts as
+    /// its answer. One repair per episode: a window whose app cannot fill
+    /// its slot (it rounds to a character grid, or holds a minimum size)
+    /// is left at the size it can reach, exactly as the reassert trusts an
+    /// app's achieved frame, so an insistent app cannot be written to on
+    /// every frame it emits.
+    private static let selfResizeAnswerWindow: TimeInterval = 1
+
+    /// Schedules the repair one app-chosen resize needs. A tiled window's
+    /// frame belongs to its slot, but an app may still change it on its
+    /// own: Terminal drops a line when a tab bar goes away, a video player
+    /// shrinks into its own layout, a zoom the app performs moves the
+    /// window within the screen. No hand is behind any of it, so the
+    /// splitters stay put — but the slot still owns the frame, and the
+    /// repair re-holds the window there once the app stops streaming
+    /// frames, so an app's own resize animation is never fought mid-flight
+    /// and never survives it either.
+    private func scheduleSelfResizeRepair(
+        windowID id: WindowID, from old: CGRect, to new: CGRect
+    ) {
+        // A size change under the noise bound is absorption, rounding, or
+        // jitter: writing the slot rect again would only draw the app's
+        // same rounding back.
+        guard abs(new.width - old.width) > Self.tickNoiseBound
+            || abs(new.height - old.height) > Self.tickNoiseBound
+        else { return }
+        if let repairedAt = selfResizeRepairs[id]?.repairedAt,
+            context.now().timeIntervalSince(repairedAt) <= Self.selfResizeAnswerWindow
+        {
+            // This frame is the app's answer to the repair that just went
+            // out: the size it could reach. Accept it and stop, or a
+            // window whose floor is above its slot is written to forever.
+            selfResizeRepairs[id] = nil
+            log("selfresize win\(id) answered; accepted frame=\(new)")
+            return
+        }
+        selfResizeRepairs[id]?.cancel?()
+        let cancel = scheduleDragEnd { [weak self] in
+            self?.fireSelfResizeRepair(id: id)
+        }
+        selfResizeRepairs[id] = SelfResizeRepair(cancel: cancel, repairedAt: nil)
+        log("selfresize win\(id) scheduled from=\(old) to=\(new)")
+    }
+
+    /// Issues the scheduled repair once the app's frames have gone quiet.
+    private func fireSelfResizeRepair(id: WindowID) {
+        guard selfResizeRepairs[id] != nil else { return }
+        // A hand on the window owns its frame now: writing a slot rect
+        // mid-drag would fight the gesture the user is steering, and that
+        // gesture's own reassert (or untile) settles the slot afterwards.
+        guard !context.isMouseDown() else {
+            selfResizeRepairs[id] = nil
+            log("selfresize win\(id) hand down; repair dropped")
+            return
+        }
+        selfResizeRepairs[id] = SelfResizeRepair(cancel: nil, repairedAt: context.now())
+        log("selfresize win\(id) repair")
+        onDragEnd(.selfResize(id))
+    }
+
+    /// Drops one window's self-resize bookkeeping: the window left the
+    /// canvas, went fullscreen, or a hand took over its frame.
+    private func clearSelfResizeRepair(_ id: WindowID) {
+        selfResizeRepairs[id]?.cancel?()
+        selfResizeRepairs[id] = nil
     }
 
     // MARK: Mouse-up commit

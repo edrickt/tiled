@@ -1838,14 +1838,21 @@ struct TilingSpace {
 
     /// Performs one push through the shared write policy, collecting each
     /// refusal with the frame it meant to write. The caller composes the
-    /// canvas error once for the action.
-    private func writeRects(_ rects: [WindowID: CGRect], context: Context) -> WritePass {
+    /// canvas error once for the action. `check` is each write's
+    /// convergence declaration: a placement's pass rolls back when the app
+    /// ignores it, while a self-resize repair declares none, because
+    /// nothing was placed and a silent ignore leaves the window where it
+    /// stands.
+    private func writeRects(
+        _ rects: [WindowID: CGRect], check: FrameWriter.Check = .rollback,
+        context: Context
+    ) -> WritePass {
         var pass = WritePass()
         for (id, target) in rects {
             guard let record = records[id] else { continue }
             let report = context.frameWriter.writeReportingApplied(
                 id, handle: record.handle, to: target, bounds: visibleFrame,
-                on: context.space, check: .rollback)
+                on: context.space, check: check)
             switch report.result {
             case .written:
                 pass.written.append(
@@ -2311,6 +2318,32 @@ struct TilingSpace {
         return context.frameWriter.write(
             id, handle: record.handle, to: target, bounds: visibleFrame,
             on: context.space, check: .none)
+    }
+
+    // MARK: App self-resize
+
+    /// Re-holds one tiled window on its slot rect after its app changed the
+    /// window's frame on its own: Terminal drops a line when a tab bar goes
+    /// away, a content-driven resize shrinks a window, a zoom the app
+    /// performs moves it. The slot still owns the frame, but nobody dragged
+    /// an edge — so only that window is written. No splitter is reconciled
+    /// from the app's geometry and no neighbour is re-derived, which is what
+    /// keeps an app's own rounding from creeping the grid; and no
+    /// convergence check either, because nothing was placed: a silent ignore
+    /// leaves the window where it stands instead of rolling a placement
+    /// back. An expanded window covers the canvas rather than holding a
+    /// tile, and an untiled one owns its own frame: both are left alone.
+    @discardableResult
+    mutating func holdOccupant(_ id: WindowID, context: Context) -> Outcome {
+        guard records[id] != nil, let slot = state.slot(of: id), expanded[id] == nil
+        else { return Outcome() }
+        let target = rect(for: slot)
+        let pass = writeRects([id: target], check: .none, context: context)
+        if let message = Self.failureMessage(pass.failures) {
+            error = message
+        }
+        context.log("hold win\(id) slot=\(slot.rawValue) target=\(target)")
+        return Outcome()
     }
 
     // MARK: Splitter reset / restore

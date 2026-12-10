@@ -81,6 +81,7 @@ final class TilingController {
         context: DragTracker.Context(
             slotOf: { [weak self] in self?.trackedSlot(of: $0) },
             occupants: { [weak self] in self?.trackedOccupants ?? [:] },
+            now: { [weak self] in self?.now() ?? Date() },
             spaceOf: { [weak self] in self?.directory.owner(of: $0) },
             occupantsOf: { [weak self] space in self?.trackedOccupants(on: space) ?? [:] },
             liveFrameOf: { [weak self] id in self?.liveFrameForTracker(id) },
@@ -165,9 +166,10 @@ final class TilingController {
     /// can run, and on wake the probes answer again — while a really
     /// dead window releases its slot on the next tick.
     private let deathConfirmation: TimeInterval
-    /// Wall clock for the pending-death log only. The confirmation
-    /// window itself measures `uptime`. Injectable so tests can move
-    /// the wall clock across a simulated sleep.
+    /// Wall clock for the pending-death log and the drag tracker's echo
+    /// bookkeeping (write timestamps, the settle and stale windows, and
+    /// fresh hand evidence). Injectable so tests move it instead of
+    /// waiting on real seconds.
     private let now: () -> Date
     /// Monotonic awake clock for the confirmation window: seconds of
     /// uptime that do NOT include machine sleep. A wall clock would let
@@ -1706,7 +1708,8 @@ final class TilingController {
     /// cannot — reading the dragged window's achieved frame — and hands
     /// it to the canvas's resize reassert. A snapback reasserts the same
     /// canvas under its existing splitters; an untile is the unchanged
-    /// drag-out path.
+    /// drag-out path; a self-resize re-holds the one window on its slot
+    /// rect, with no canvas-wide pass at all.
     private func handleDragEnd(_ decision: DragTracker.DragDecision) {
         switch decision {
         case .resize(let id):
@@ -1744,7 +1747,31 @@ final class TilingController {
                 return
             }
             untileFromDrag(id)
+        case .selfResize(let id):
+            // The app changed its own window's frame: the slot still owns
+            // it. A presentation owns its frame instead, and a window that
+            // has been untiled in the meantime owes no slot.
+            if isPresentationLiveFrame(of: id) {
+                dbg("selfresize win\(id): fullscreen; dropping repair")
+                return
+            }
+            holdOccupant(id)
         }
+    }
+
+    /// Puts one tiled window back on its slot rect after its app resized
+    /// it on its own. One occupant's write, not a reassert: nobody dragged
+    /// an edge, so no splitter is reconciled and no neighbour is
+    /// re-derived from a frame the app chose, and the canvas narrates a
+    /// refusal through its own one sentence rather than a receipt.
+    private func holdOccupant(_ id: WindowID) {
+        guard let key = directory.owner(of: id) else { return }
+        dbg("selfresize win\(id): re-holding its slot on \(key)")
+        let outcome = directory.withCanvas(key) {
+            $0.holdOccupant(id, context: placementContext(for: key))
+        }
+        apply(outcome, on: key)
+        onChange?()
     }
 
     /// Whether `frame` covers any attached display's full frame: a native

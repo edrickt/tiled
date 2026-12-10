@@ -74,6 +74,27 @@ A written frame an app answered larger than its target because the size it was g
 _Avoid_: minimum-size clamp (the write policy's repin step, one part of this), clamped frame (unqualified: a rounding shortfall is not a floor), pinned window (the frame is pinned, not the window)
 _Code_: `FrameWriter.repinnedInsideBounds` (the repin); the grown-axis test in `TilingSpace.reconcileAchievedEdges` (no splitter moves)
 
+**Self-resize**:
+An app changing its own tiled window's frame with no hand on it: Terminal
+dropping the tab bar and a line with it when one of two tabs closes, a player
+sizing itself, an app growing or shrinking a window to its content. The slot
+still owns the frame, so the canvas re-holds the window on its slot rect once
+the app's frames go quiet — one occupant's write, never a reassert: nobody
+dragged an edge, so no splitter is reconciled from the app's frame and no
+neighbour is re-derived, and an app's own geometry can never narrow a tile. The
+app's answer to that write is its floor: a window whose app rounds to a
+character grid or holds a minimum size keeps the size it can reach and is not
+written to on every frame it emits, so a self-resize cannot become a write loop.
+An expanded window keeps covering the screen, an untiled window owns its own
+frame, and a fullscreen presentation is left alone until it ends. A
+self-resize is what a handless *move* already got: that one snaps back through
+the drag loop's short-drag rule.
+_Avoid_: app resize (every tiling action resizes an app's window), auto-resize,
+drift, snap-back (the snapback is a drag's, under its own splitters)
+_Code_: `DragTracker.scheduleSelfResizeRepair` (the debounce and the accepted
+answer), `DragTracker.DragDecision.selfResize` (the decision),
+`TilingSpace.holdOccupant` (the one occupant's write)
+
 **Eviction**:
 Untiling a window to make room, restoring it to its quarter-sized floating frame hung from its pre-tile top edge; what `plan` returns when another window overlaps the requested slot.
 _Avoid_: displacement (the undo chapter, not the eviction), removal

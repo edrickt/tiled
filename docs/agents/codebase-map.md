@@ -63,7 +63,7 @@ Maintenance: after adding, moving, or deleting a source file, update the File in
 
 **Change AX or window-write behavior.** Read `Sources/tiled/WindowGateway.swift` (contract), `Sources/tiled/FrameWriter.swift` (write policy), `Sources/tiled/LiveWindowGateway.swift` (adapter). Test hermetically with `swift test --filter LiveGatewayWiringTests` and `swift test --filter AXWriteTests`; the real adapter runs only via `scripts/run-repro.sh` before a release.
 
-**Fix a drag or resize bug.** Read `Sources/tiled/DragTracker.swift` (gesture decision and echo suppression), `Sources/tiled/TilingSpace.swift` (`reflow`, `writeRects`), and the drag callbacks in `Sources/tiled/TilingController.swift`. Test with `swift test --filter DragTrackerTests`, `swift test --filter ReflowTests`, `swift test --filter SplitterBackupDragTests`, then `make check`.
+**Fix a drag or resize bug.** Read `Sources/tiled/DragTracker.swift` (gesture decision, echo suppression, and the app self-resize repair), `Sources/tiled/TilingSpace.swift` (`reflow`, `writeRects`), and the drag callbacks in `Sources/tiled/TilingController.swift`. Test with `swift test --filter DragTrackerTests`, `swift test --filter ReflowTests`, `swift test --filter SplitterBackupDragTests`, then `make check`.
 
 **Change undo behavior.** Read the undo chapter and restore functions in `Sources/tiled/TilingSpace.swift` and `restoreChapter` in `Sources/tiled/TilingController.swift`. Test with `swift test --filter UndoIntegrityTests`; run `make exhaustive` before hand-off.
 
@@ -77,7 +77,7 @@ Maintenance: after adding, moving, or deleting a source file, update the File in
 
 ## Tests
 
-Suites live in `Tests/tiledTests/` (84 files, 1333 tests on the current tree). The hermetic suite needs no AX grant, no display, and no runloop; it drives the engine through `FakeWindowGateway.swift`, `TilingSpaceHarness.swift`, and `ControllerHarness.swift`, with `LiveGatewayFakes.swift` covering the live adapter's hermetic seam.
+Suites live in `Tests/tiledTests/` (84 files, 1345 tests on the current tree). The hermetic suite needs no AX grant, no display, and no runloop; it drives the engine through `FakeWindowGateway.swift`, `TilingSpaceHarness.swift`, and `ControllerHarness.swift`, with `LiveGatewayFakes.swift` covering the live adapter's hermetic seam.
 
 | Layer | Suites |
 |---|---|

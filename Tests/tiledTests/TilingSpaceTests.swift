@@ -2052,6 +2052,85 @@ final class TilingSpaceTests: XCTestCase {
             space.error, "Couldn't move 2 windows: an app refused to resize.")
     }
 
+    // MARK: App self-resize
+
+    /// The reported bug: Terminal drops a line when a tab bar goes away, so
+    /// a tiled window ends up slightly smaller than its slot with no hand
+    /// behind the change. The slot still owns the frame, so the repair
+    /// writes that one window back — and never touches the grid, because
+    /// nobody dragged an edge.
+    func testHoldOccupantPutsADriftedWindowBackOnItsSlotRect() {
+        let a = harness.addWindow()
+        harness.apply(slot: .topLeft, requester: a)
+        let slotRect = harness.rect(.topLeft)
+        var drifted = slotRect
+        drifted.size.height -= 20
+        harness.gateway.setFrame(harness.handle(of: a)!, to: drifted)
+        let gridBefore = space.grid
+        harness.gateway.clearWrites()
+
+        space.holdOccupant(a, context: context())
+
+        XCTAssertEqual(harness.frame(of: a), slotRect)
+        XCTAssertEqual(space.grid, gridBefore, "an app's own resize never moves a splitter")
+        XCTAssertEqual(harness.gateway.writes.count, 1, "one occupant's write, no neighbour's")
+        XCTAssertNil(space.error)
+    }
+
+    /// Already on its slot rect: the shared write policy's no-op skip means
+    /// a repair draws no write at all.
+    func testHoldOccupantIsANoOpOnAWindowAlreadyInItsSlot() {
+        let a = harness.addWindow()
+        harness.apply(slot: .topLeft, requester: a)
+        harness.gateway.clearWrites()
+
+        space.holdOccupant(a, context: context())
+
+        XCTAssertTrue(harness.gateway.writes.isEmpty)
+    }
+
+    /// An expanded window covers the canvas instead of holding a tile:
+    /// pulling it into its slot would silently un-expand it.
+    func testHoldOccupantLeavesAnExpandedWindowCoveringTheCanvas() {
+        let a = harness.addWindow()
+        _ = space.expandToggle(window: a, context: context())
+        XCTAssertEqual(harness.frame(of: a), bounds)
+        harness.gateway.clearWrites()
+
+        space.holdOccupant(a, context: context())
+
+        XCTAssertEqual(harness.frame(of: a), bounds)
+        XCTAssertTrue(harness.gateway.writes.isEmpty)
+        XCTAssertTrue(space.isExpanded(a))
+    }
+
+    /// An untiled window owns its own frame: no slot, nothing to re-hold.
+    func testHoldOccupantIgnoresAnUntiledWindow() {
+        let floating = CGRect(x: 10, y: 20, width: 300, height: 200)
+        let a = harness.addWindow(frame: floating)
+        harness.gateway.clearWrites()
+
+        space.holdOccupant(a, context: context())
+
+        XCTAssertEqual(harness.frame(of: a), floating)
+        XCTAssertTrue(harness.gateway.writes.isEmpty)
+    }
+
+    /// A refusal is narrated through the canvas's one refusal sentence: the
+    /// menu must never let state and screen disagree silently.
+    func testHoldOccupantNarratesARefusal() {
+        let a = harness.addWindow()
+        harness.apply(slot: .topLeft, requester: a)
+        var drifted = harness.rect(.topLeft)
+        drifted.size.height -= 20
+        harness.gateway.setFrame(harness.handle(of: a)!, to: drifted)
+        harness.gateway.refuseNextWrites(harness.handle(of: a)!)
+
+        space.holdOccupant(a, context: context())
+
+        XCTAssertNotNil(space.error, "a refused repair is narrated, not swallowed")
+    }
+
     // MARK: Sequences
 
     func testPingPongAlternatesExactlyOneWindow() {

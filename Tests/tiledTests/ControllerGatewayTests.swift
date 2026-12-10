@@ -899,6 +899,48 @@ final class ControllerGatewayTests: XCTestCase {
         wait(for: [expectation], timeout: 1.0)
     }
 
+    // MARK: App self-resize
+
+    /// The reported bug end to end: a Terminal window whose tab bar goes
+    /// away shrinks itself, so the tracker sees a handless resize and the
+    /// canvas re-holds the slot once the app's frames go quiet. The setup
+    /// controller holds the button down (a hand drag), so this one is
+    /// built with it up.
+    func testAppSelfResizeIsRepairedOnItsSlot() {
+        let resizing = ControllerHarness(
+            screens: [Self.screen],
+            deathConfirmation: 0,
+            now: { [self] in clock },
+            isMouseDown: { false })
+        let window = resizing.gateway.addWindow(
+            frame: CGRect(x: 0, y: 0, width: 800, height: 600))
+        resizing.gateway.focused = window
+        resizing.controller.handle(slot: .topLeft)
+        let canvas = localCanvas(resizing.controller)
+        let topLeft = canvas.rect(for: .topLeft)
+        XCTAssertEqual(resizing.gateway.frame(of: window), topLeft)
+        clock = clock.addingTimeInterval(5) // the user closes a tab later
+
+        // A one-line shrink: still inside the 32pt echo radius, which is
+        // why the tracker's stale and settle windows have to look at the
+        // write's age rather than only its distance.
+        var shrunk = topLeft
+        shrunk.size.height -= 20
+        resizing.gateway.simulateChange(window, to: shrunk)
+
+        XCTAssertEqual(
+            resizing.gateway.frame(of: window), shrunk,
+            "nothing writes while the app's frames are still arriving")
+        resizing.dragEndFires.last?()
+
+        XCTAssertEqual(
+            resizing.gateway.frame(of: window), topLeft,
+            "the app's own resize is repaired onto its slot")
+        XCTAssertEqual(
+            localCanvas(resizing.controller).grid, canvas.grid,
+            "the repair never derives a splitter from the app's frame")
+    }
+
     // MARK: Undo integrity
 
     func testUndoDoesNotClobberAWindowThatRetookTheSlot() {

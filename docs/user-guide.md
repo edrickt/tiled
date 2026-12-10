@@ -191,6 +191,17 @@ tell you which app took it.
   the drop is where the window landed. A single far jump with no recent
   hand press on the window (a programmatic move, not a hand drag) still
   snaps back, even if an unrelated click follows.
+- **An app resizing its own tiled window** is put back in its slot. Closing
+  one of two Terminal tabs makes Terminal drop the tab bar and a line with
+  it; a player that sizes itself, or an app that grows or shrinks a window to
+  its content, is the same shape of change with no hand behind it. The slot
+  still owns the frame, so Tiled re-holds the window on its slot rect once
+  the app's frames go quiet (about half a second), writing that one window
+  and never a splitter — an app's own geometry cannot narrow a tile. The
+  app's answer is accepted: a window whose app rounds to a character grid or
+  holds a minimum size keeps the size it can reach instead of being written
+  to on every frame it emits. An expanded window keeps covering the screen,
+  and a fullscreen presentation is left alone until it ends.
 - Use the untile row in the menu (**Untile 1 Window** / **Untile N
   Windows**, titled by count) to float every tiled window on the focused
   canvas at the quarter footprint, or open a
