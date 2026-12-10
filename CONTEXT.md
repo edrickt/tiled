@@ -100,7 +100,7 @@ Untiling a window to make room, restoring it to its quarter-sized floating frame
 _Avoid_: displacement (the undo chapter, not the eviction), removal
 
 **Swap**:
-A tiled requester trading tiles with the single window blocking its target: the blocker lands in the tile the requester vacated, nobody is untiled. The vacated tile must be disjoint from the target, or the request falls back to eviction. A blocker whose leftover (its slot minus the target) is exactly one whole free slot never swaps — it steps aside instead (see Re-house), keeping its own strip.
+A tiled requester trading tiles with the single window blocking its target: the blocker lands in the tile the requester vacated, nobody is untiled. The vacated tile must be disjoint from the target, or the request falls back to eviction. A blocker whose leftover (its slot minus the target) is exactly one whole free slot never swaps — it steps aside instead (see Re-house), keeping its own strip. A swap moves no keyboard focus: the requester keeps it in the tile it moved to, because that is the window the user was looking at, and attention never follows a tile. No placement moves focus — an eviction, a re-house, and a mirror leave it alone too.
 _Avoid_: exchange, trade, tile swap (in prose; the code name is `swap`)
 
 **Reflow**:

@@ -891,11 +891,6 @@ final class TilingController {
         if outcome.raise {
             raiseOccupants(on: key)
         }
-        // A swap leaves the user's attention on the window that took the
-        // requester's old tile: focus follows the displaced window.
-        if let focusAfter = outcome.focusAfter, let handle = handle(of: focusAfter) {
-            gateway.focus(handle)
-        }
         if !outcome.verify.isEmpty {
             scheduleVerification(of: outcome.verify, on: key)
         }

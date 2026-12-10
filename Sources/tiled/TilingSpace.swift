@@ -216,9 +216,6 @@ struct TilingSpace {
             case alreadyInLayout(LayoutKind)
         }
         var result: Result = .placed
-        /// The window to focus once everything settled: a swap's displaced
-        /// window. Focus effects stay coordinator-side.
-        var focusAfter: WindowID?
         /// Windows the coordinator must now observe (their records landed).
         var observe: [WindowID] = []
         /// Windows the canvas released: the coordinator forgets the id,
@@ -446,9 +443,11 @@ struct TilingSpace {
     /// The placement half of settle: untiled windows give up their
     /// records (the coordinator forgets its register entries), the cells the
     /// event freed reflow into one survivor, restored windows sit below
-    /// the arrangement, a swap's displaced window takes focus, and the
-    /// event is narrated, verified, and made undoable. One chapter per
-    /// event, so a single Undo puts back everything this event displaced.
+    /// the arrangement, and the event is narrated, verified, and made
+    /// undoable. No placement moves keyboard focus: the window the user
+    /// tiled keeps it, whether it landed in a free slot or traded tiles
+    /// with a blocker. One chapter per event, so a single Undo puts back
+    /// everything this event displaced.
     private mutating func settle(
         _ decision: TilePlan, commit: Commit, requester id: WindowID,
         context: Context
@@ -536,15 +535,10 @@ struct TilingSpace {
         // evictee returns to its pre-tile frame and must never cover the
         // occupants that stayed (or the requester). No focus change.
         outcome.raise = !outcome.forget.isEmpty
-        // A swap leaves the user's attention on the window that took the
-        // requester's old tile: focus follows the displaced window. The
-        // degenerate fallback (a plain eviction) deletes its record, so
-        // the guard keeps focus untouched there and after refusals.
-        if case .swap(let displaced) = decision, commit.clean,
-            records[displaced] != nil
-        {
-            outcome.focusAfter = displaced
-        }
+        // No placement moves focus, a swap included: the window the user
+        // tiled is the one they are looking at, so it keeps keyboard focus
+        // where it landed — including in the tile the blocker vacated —
+        // and the displaced window takes its place without stealing it.
         self.notice = commit.notice
         if let message = Self.failureMessage(actionFailures) {
             self.error = message

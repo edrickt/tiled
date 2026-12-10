@@ -386,7 +386,8 @@ func doTile(_ t: String, _ slot: String) {
 
     // Swap: the requester is already tiled, exactly one window blocks the
     // target, and the tile it vacates is disjoint from the target. Nobody
-    // is untiled: the blocker takes the vacated tile and focus follows it.
+    // is untiled: the blocker takes the vacated tile and the requester
+    // keeps keyboard focus in the tile it moved to.
     if wasTiled, blockers.count == 1, !overlaps(tiled[t]!, slot) {
         let (blocked, _) = blockers.first!
         tiled[blocked] = tiled[t]!

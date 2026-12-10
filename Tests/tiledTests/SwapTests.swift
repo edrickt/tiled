@@ -93,11 +93,12 @@ final class SwapTests: XCTestCase {
             "the notice offers the undo route without naming a combo")
     }
 
-    func testSwapLeavesFocusOnDisplacedWindow() {
-        // The report's follow-up: right half + top-left quad + bottom-left
-        // quad; tiling the top-left quad into the right half swaps with
-        // the half window, and focus follows the half window into the
-        // tile it landed in.
+    func testSwapKeepsFocusOnTheRequester() {
+        // Right half + top-left quad + bottom-left quad; tiling the top-left
+        // quad into the right half swaps with the half window. The window
+        // the user tiled keeps keyboard focus where it landed: they are
+        // looking at it, and the displaced window takes the vacated tile
+        // without stealing their attention.
         let a = gateway.addWindow(frame: CGRect(x: 0, y: 0, width: 800, height: 600))
         gateway.focused = a
         controller.handle(slot: .topLeft)
@@ -113,15 +114,17 @@ final class SwapTests: XCTestCase {
 
         XCTAssertEqual(canvas.state.slot(of: 1), .rightHalf)
         XCTAssertEqual(canvas.state.slot(of: 3), .topLeft)
+        XCTAssertTrue(
+            gateway.focusCalls.isEmpty,
+            "a swap never focuses the displaced window")
         XCTAssertEqual(
-            gateway.focusCalls.last, c,
-            "focus follows the displaced window, not the requester")
-        XCTAssertEqual(gateway.focused, c)
+            gateway.focused, a,
+            "focus stays on the window the user tiled, in its new tile")
     }
 
     func testEvictionKeepsFocusAlone() {
-        // Only a swap moves focus: an untiled requester evicting the
-        // window in its way leaves the user's attention alone. The
+        // No placement moves focus: an untiled requester evicting the
+        // window in its way leaves the user's attention alone too. The
         // victim itself is re-housed: the request leaves exactly the
         // left half free, so it re-tiles there instead of untangling.
         let b = gateway.addWindow(frame: CGRect(x: 0, y: 0, width: 800, height: 600))

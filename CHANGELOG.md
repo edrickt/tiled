@@ -6,6 +6,13 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- Focus stays on the window you tile. A swap used to hand keyboard focus to
+  the displaced window that took the vacated tile; now the window you tiled
+  keeps focus where it landed, and no tiling action moves focus — evicting,
+  re-housing, and mirroring already left it alone.
+
 ## [1.7.0] - 2026-12-10
 
 ### Added

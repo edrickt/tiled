@@ -171,10 +171,10 @@ tell you which app took it.
   exactly one whole slot, in which case the blocker steps aside into that
   leftover instead (see the re-house rule under Evict). Otherwise the
   blocker moves into the tile the requester vacated (which is disjoint from
-  the target in the swap case), and both stay tiled. Focus follows the displaced window
-  into the tile it landed in. (With more than one window in the way, or
-  from an untiled window, the request evicts as above, and focus stays
-  put.) Undo swaps back.
+  the target in the swap case), and both stay tiled. Focus stays on the
+  window you tiled, in its new tile: the displaced window takes the vacated
+  tile without stealing your attention, and no tiling action moves focus
+  (evicting, re-housing, and mirroring included). Undo swaps back.
 - Undo restores the displaced windows and returns the requester. If an
   app refuses a restore, undo reports that window instead of claiming
   success; a window that cannot be moved back keeps the slot it visibly
