@@ -6,6 +6,8 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.7.1] - 2026-12-10
+
 ### Changed
 
 - Focus stays on the window you tile. A swap used to hand keyboard focus to
