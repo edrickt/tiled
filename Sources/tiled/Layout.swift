@@ -426,20 +426,25 @@ struct GridLayout: Equatable {
     }
 
     /// Moves the splitter this slot's `edge` rides to `position`, applying
-    /// the two-thirds symmetry that edge implies. The one entry point for
-    /// every resize path (the live drag loop, the reassert's reconcile and
-    /// the achieved-edge readback), so all three resolve a splitter and its
-    /// hidden one-thirds splitter the same way. `occupants` is the canvas's real
-    /// occupant set, which is what the symmetry depends on. Returns false
-    /// when the edge is fixed (a screen edge) or nothing moved.
+    /// the two-thirds symmetry that edge implies. `position` is the
+    /// window's own edge, so the tile gap is undone first: a gapped edge
+    /// sits half a gap inside the line it rides, and reading it as the line
+    /// would drift the splitter half a gap per gesture. The one entry point
+    /// for every resize path (the live drag loop, the reassert's reconcile
+    /// and the achieved-edge readback), so all three resolve a splitter, its
+    /// gap inset, and its hidden one-thirds splitter the same way.
+    /// `occupants` is the canvas's real occupant set, which is what the
+    /// symmetry depends on. Returns false when the edge is fixed (a screen
+    /// edge) or nothing moved.
     @discardableResult
     mutating func update(
         edge: TileEdge, of slot: Slot, toPosition position: CGFloat,
-        in bounds: CGRect, occupants: Set<Slot>
+        in bounds: CGRect, occupants: Set<Slot>, gap: CGFloat = 0
     ) -> Bool {
         guard let boundary = Self.boundary(edge: edge, slot: slot) else { return false }
         return update(
-            boundary: boundary, toPosition: position, in: bounds,
+            boundary: boundary,
+            toPosition: Self.linePosition(for: edge, at: position, gap: gap), in: bounds,
             centeringTwoThirds: Self.centeringTwoThirds(
                 on: boundary, draggedSlot: slot, occupants: occupants))
     }
@@ -553,7 +558,10 @@ struct GridLayout: Equatable {
     /// edge up to the grid's size, so it reads as belonging to the canvas
     /// it now floats over. The size always comes from a fresh even-split
     /// grid, never this canvas's drag-edited splitters: a freed window
-    /// must not inherit the resize it just escaped. The pin reuses the write policy's post-clamp shape: a frame that
+    /// must not inherit the resize it just escaped, and the tile gap is
+    /// not applied either — a floating window is not one of the tiles, so
+    /// it keeps the footprint it always had and stays inside the frame
+    /// the gap would otherwise nibble. The pin reuses the write policy's post-clamp shape: a frame that
     /// covers the screen edge it already hugged stops at that edge instead
     /// of spilling off screen, and every other frame keeps its top edge
     /// exactly.
@@ -582,8 +590,21 @@ struct GridLayout: Equatable {
     }
 
     /// Rect for `slot` within `bounds` (AppKit coordinates, y grows upward):
-    /// the product of the slot's column and row span boundary lines.
-    func rect(for slot: Slot, in bounds: CGRect) -> CGRect {
+    /// the product of the slot's column and row span boundary lines, inset
+    /// by half of `gap` on every side.
+    ///
+    /// The gap is drawn *around* the splitter lines, never by moving them:
+    /// two neighbouring tiles sit `gap` apart (half from each) and the
+    /// outermost tiles keep `gap / 2` from the visible frame, so a gapped
+    /// canvas needs no special case for screen edges and no stored fraction
+    /// changes when the gap does. Every edge stays exactly half a gap from
+    /// the line it rides, which is what makes the inset invertible: a drag
+    /// or an app's achieved frame maps back to the fraction it started from
+    /// (see `linePosition(for:at:gap:)`).
+    ///
+    /// A gap wider than the tile collapses it to no extent rather than
+    /// inverting the rect; a negative or non-finite gap is no gap.
+    func rect(for slot: Slot, in bounds: CGRect, gap: CGFloat = 0) -> CGRect {
         let g = slot.geometry
         let x0 = verticalLinePosition(g.columns.lowerBound, in: g.layout, bounds: bounds)
         let x1 = verticalLinePosition(g.columns.upperBound, in: g.layout, bounds: bounds)
@@ -591,7 +612,36 @@ struct GridLayout: Equatable {
             g.rows.lowerBound, columns: g.columns, in: g.layout, bounds: bounds)
         let yBottom = horizontalLinePosition(
             g.rows.upperBound, columns: g.columns, in: g.layout, bounds: bounds)
-        return CGRect(x: x0, y: yBottom, width: x1 - x0, height: yTop - yBottom)
+        let inset = Self.halfGap(gap)
+        return CGRect(
+            x: x0 + inset, y: yBottom + inset,
+            width: max(0, x1 - x0 - 2 * inset),
+            height: max(0, yTop - yBottom - 2 * inset))
+    }
+
+    /// Half of `gap`: how far each tile is inset from every splitter line
+    /// and from every screen edge, which is what leaves two neighbours
+    /// `gap` apart. A negative or non-finite gap derives no inset, so a
+    /// corrupt setting can never invert a rect.
+    private static func halfGap(_ gap: CGFloat) -> CGFloat {
+        guard gap.isFinite, gap > 0 else { return 0 }
+        return gap / 2
+    }
+
+    /// The splitter line a window's landed edge rides. `rect(for:in:gap:)`
+    /// insets every tile by half the gap, so the edge sits half a gap
+    /// towards the tile's own centre and the line is half a gap further
+    /// out: right of a right edge, above a top edge, left of a left edge,
+    /// below a bottom edge. The exact inverse of the inset, shared by every
+    /// resize path so none of them drifts a splitter by half a gap.
+    private static func linePosition(
+        for edge: TileEdge, at position: CGFloat, gap: CGFloat
+    ) -> CGFloat {
+        let half = halfGap(gap)
+        switch edge {
+        case .right, .top: return position + half
+        case .left, .bottom: return position - half
+        }
     }
 }
 

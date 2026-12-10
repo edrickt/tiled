@@ -17,11 +17,13 @@ Native macOS window tiling with global hotkeys. It covers quarters, sixths, and 
 - Two layouts per display: quarters and sixths, switched with one key
 - Eleven shared slot keys (`⌥⇧` family) that never change the layout
 - Live shared-edge resizing with per-column splitters
+- A configurable gap between tiles (and at the screen's edges), applied to
+  the windows already on screen as you set it
 - Independent canvases per display and per Mission Control Space
 - Remappable shortcuts with visible conflict and registration states
 - A Features tab that turns the title-bar expand gesture, reflow and its
   preferred side, drag-out, shared-edge resizing, and the default layout on
-  or off
+  or off, and sets the window gap
 - Undo for displacements, plus expand (`⌥⇧⏎` or a title-bar
   double-click), evict, and splitter reset
 
@@ -64,7 +66,7 @@ and dead combos.
 
 ```bash
 swift build            # debug build
-make check             # unit suite (1315 tests) and the published count
+make check             # unit suite (1333 tests) and the published count
 make app               # release build bundled as build/Tiled.app
 ```
 

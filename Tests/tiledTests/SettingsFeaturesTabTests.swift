@@ -5,7 +5,8 @@ import XCTest
 
 /// The Features tab's contract: every switch reflects and writes the shared
 /// settings store, the dependent direction control follows the reflow box,
-/// and the shell selects the tab by identifier and forwards the change.
+/// the tile-gap stepper reads back what it wrote, and the shell selects the
+/// tab by identifier and forwards the change.
 final class SettingsFeaturesTabTests: XCTestCase {
     private var suiteName = ""
 
@@ -50,7 +51,18 @@ final class SettingsFeaturesTabTests: XCTestCase {
         NSApp.sendAction(action, to: control.target, from: control)
     }
 
-    func testDefaultsShowEveryFeatureOnAndQuarters() throws {
+    /// Every label string in the tab, flattened: the gap row's value
+    /// reading is a plain label with no identifier of its own.
+    private func allLabels(in view: NSView) -> [String] {
+        var found: [String] = []
+        if let field = view as? NSTextField, !field.isEditable {
+            found.append(field.stringValue)
+        }
+        for subview in view.subviews { found += allLabels(in: subview) }
+        return found
+    }
+
+    func testDefaultsShowEveryFeatureOnQuartersAndAGapOfZero() throws {
         let (tab, _) = makeTab()
         let view = tab.build(size: NSSize(width: 440, height: 480))
 
@@ -66,6 +78,8 @@ final class SettingsFeaturesTabTests: XCTestCase {
             find(NSPopUpButton.self, identifier: "feature-reflowDirection", in: view))
         let layout = try XCTUnwrap(
             find(NSPopUpButton.self, identifier: "feature-defaultLayout", in: view))
+        let gap = try XCTUnwrap(
+            find(NSStepper.self, identifier: "feature-windowGap", in: view))
 
         XCTAssertEqual(titleBar.state, .on)
         XCTAssertEqual(dragOut.state, .on)
@@ -76,7 +90,46 @@ final class SettingsFeaturesTabTests: XCTestCase {
         XCTAssertTrue(direction.isEnabled)
         XCTAssertEqual(layout.indexOfSelectedItem, 0)
         XCTAssertEqual(layout.selectedItem?.title, "Quarters")
+        XCTAssertEqual(gap.doubleValue, 0, "a fresh install tiles flush")
+        XCTAssertEqual(gap.minValue, 0)
+        XCTAssertEqual(gap.maxValue, Double(AppSettings.windowGapMaximum))
         XCTAssertTrue(tab.firstControl === titleBar)
+    }
+
+    /// The stepper writes the gap, reads its own value back, and reports a
+    /// single change so the delegate can re-derive the tiles on screen.
+    func testTheGapStepperWritesTheSettingAndReadsTheValueBack() throws {
+        let (tab, settings) = makeTab()
+        let view = tab.build(size: NSSize(width: 440, height: 480))
+        let gap = try XCTUnwrap(
+            find(NSStepper.self, identifier: "feature-windowGap", in: view))
+        var changes = 0
+        tab.onFeatureChange = { changes += 1 }
+
+        gap.doubleValue = 12
+        sendAction(of: gap)
+
+        XCTAssertEqual(settings.windowGap, 12)
+        XCTAssertEqual(gap.doubleValue, 12)
+        XCTAssertEqual(changes, 1)
+        XCTAssertTrue(
+            allLabels(in: view).contains("12 pt"),
+            "the row reads the gap beside the stepper")
+    }
+
+    /// Stepping past the supported range cannot store a value the engine
+    /// would clamp away behind the field's back.
+    func testTheGapStepperCannotExceedTheSupportedRange() throws {
+        let (tab, settings) = makeTab()
+        let view = tab.build(size: NSSize(width: 440, height: 480))
+        let gap = try XCTUnwrap(
+            find(NSStepper.self, identifier: "feature-windowGap", in: view))
+
+        gap.doubleValue = AppSettings.windowGapMaximum + 10
+        sendAction(of: gap)
+
+        XCTAssertEqual(settings.windowGap, AppSettings.windowGapMaximum)
+        XCTAssertEqual(gap.doubleValue, Double(AppSettings.windowGapMaximum))
     }
 
     func testToggleWritesTheSettingAndFiresOnce() throws {
@@ -138,6 +191,7 @@ final class SettingsFeaturesTabTests: XCTestCase {
         settings.reflowEnabled = false
         settings.reflowDirection = .leftmost
         settings.defaultLayout = .sixths
+        settings.windowGap = 6
 
         tab.loadValues()
 
@@ -147,10 +201,16 @@ final class SettingsFeaturesTabTests: XCTestCase {
             find(NSPopUpButton.self, identifier: "feature-reflowDirection", in: view))
         let layout = try XCTUnwrap(
             find(NSPopUpButton.self, identifier: "feature-defaultLayout", in: view))
+        let gap = try XCTUnwrap(
+            find(NSStepper.self, identifier: "feature-windowGap", in: view))
         XCTAssertEqual(reflow.state, .off)
         XCTAssertFalse(direction.isEnabled)
         XCTAssertEqual(direction.indexOfSelectedItem, 1)
         XCTAssertEqual(layout.indexOfSelectedItem, 1)
+        XCTAssertEqual(gap.doubleValue, 6)
+        XCTAssertTrue(
+            allLabels(in: view).contains("6 pt"),
+            "the reading follows a value another surface changed")
     }
 
     func testShellSelectsFeaturesAndForwardsTheChange() throws {

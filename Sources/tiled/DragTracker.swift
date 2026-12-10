@@ -50,8 +50,8 @@ import Foundation
 /// gesture and its drop decides (see `claimHandRelease`).
 final class DragTracker {
     /// Reads and writes splitter fractions, and reads the canvas's one
-    /// stored visible frame. The canvas owns them; the tracker only
-    /// moves the splitters. Nil keys are the display-less fallback
+    /// stored visible frame and tile gap. The canvas owns them; the tracker
+    /// only moves the splitters. Nil keys are the display-less fallback
     /// (headless tests and windows whose canvas is unknown). Injected at
     /// construction so a tracker never keeps a second copy of a canvas's
     /// grid, and never resolves a frame from a window's own geometry.
@@ -63,6 +63,12 @@ final class DragTracker {
         /// window's own geometry is exactly the bug the canvas's stored
         /// frame replaced.
         var visibleFrame: (TilingSpaceKey?) -> CGRect
+        /// The canvas's tile gap. The loop reads the window edge the user
+        /// dragged and the splitter commit needs the line behind it, which
+        /// that gap inset separates (see
+        /// `GridLayout.update(edge:of:toPosition:in:occupants:gap:)`).
+        /// Zero for a canvas with no gap.
+        var windowGap: (TilingSpaceKey?) -> CGFloat = { _ in 0 }
         /// The canvas's display full frame, menu bar and Dock included:
         /// the geometry a native fullscreen window covers. A frame
         /// covering it is never a user drag (see `handleChange`).
@@ -934,6 +940,7 @@ final class DragTracker {
         let space = context.spaceOf(id)
         let bounds = gridProvider.visibleFrame(space)
         guard bounds.width > 0, bounds.height > 0 else { return false }
+        let gap = gridProvider.windowGap(space)
         let threshold = Self.edgeMoveThreshold
 
         func moved(_ a: CGFloat, _ b: CGFloat) -> Bool { abs(a - b) > threshold }
@@ -957,7 +964,7 @@ final class DragTracker {
             guard context.edgeResizeEnabled() else { continue }
             if spaceGrid.update(
                 edge: edge, of: slot, toPosition: position, in: bounds,
-                occupants: occupied)
+                occupants: occupied, gap: gap)
             {
                 committed = true
                 log("resize win\(id) edge=\(edge) position=\(position) -> \(boundary) grid=\(spaceGrid)")

@@ -69,7 +69,7 @@ Maintenance: after adding, moving, or deleting a source file, update the File in
 
 **Change the settings window or shortcut editor.** Read `Sources/tiled/SettingsWindowController.swift` (shell and tab ownership) plus the one tab file, and `Sources/tiled/RecorderButton.swift` plus `Sources/tiled/SlotPreviewView.swift` for the editor controls. Test with `swift test --filter SettingsShortcutsRebuildTests`, then `make check`.
 
-**Add or change a Features switch.** Read `Sources/tiled/AppSettings.swift` (persistence and defaults), `Sources/tiled/FeaturePolicy.swift` (live reads), and `Sources/tiled/SettingsFeaturesTab.swift` (row and action). Gate the behavior where it is decided — reflow in `TilingSpace`, drag-out/resizing in `DragTracker`, the title-bar tap in `LiveWindowGateway`, default layout in `CanvasDirectory` — and wire the production policy in `AppDelegate`. Test with `swift test --filter SettingsFeaturesTabTests` plus the owning engine suite, then `make check`.
+**Add or change a Features switch.** Read `Sources/tiled/AppSettings.swift` (persistence and defaults), `Sources/tiled/FeaturePolicy.swift` (live reads), and `Sources/tiled/SettingsFeaturesTab.swift` (row and action). Gate the behavior where it is decided — reflow in `TilingSpace`, drag-out/resizing in `DragTracker`, the title-bar tap in `LiveWindowGateway`, default layout in `CanvasDirectory`, the tile gap in `GridLayout.rect(for:in:gap:)` — and wire the production policy in `AppDelegate`. The window gap is the one setting that is canvas geometry rather than a switch consulted at a decision point: it lands on every canvas at the funnel (`CanvasDirectory.withCanvas`), which is why `TilingController.applyFeatures` re-derives the tiles already on screen when it changes. Test with `swift test --filter SettingsFeaturesTabTests` plus the owning engine suite, then `make check`.
 
 **Change the settings window or shortcut editor.** Read `Sources/tiled/SettingsWindowController.swift` (shell and tab ownership) plus the one tab file, and `Sources/tiled/RecorderButton.swift` plus `Sources/tiled/SlotPreviewView.swift` for the editor controls. Test with `swift test --filter SettingsShortcutsRebuildTests`, then `make check`.
 
@@ -77,11 +77,11 @@ Maintenance: after adding, moving, or deleting a source file, update the File in
 
 ## Tests
 
-Suites live in `Tests/tiledTests/` (83 files, 1315 tests on the current tree). The hermetic suite needs no AX grant, no display, and no runloop; it drives the engine through `FakeWindowGateway.swift`, `TilingSpaceHarness.swift`, and `ControllerHarness.swift`, with `LiveGatewayFakes.swift` covering the live adapter's hermetic seam.
+Suites live in `Tests/tiledTests/` (84 files, 1333 tests on the current tree). The hermetic suite needs no AX grant, no display, and no runloop; it drives the engine through `FakeWindowGateway.swift`, `TilingSpaceHarness.swift`, and `ControllerHarness.swift`, with `LiveGatewayFakes.swift` covering the live adapter's hermetic seam.
 
 | Layer | Suites |
 |---|---|
-| Canvas engine | `TilingSpaceTests`, `TilingStateTests`, `GridLayoutTests`, `MatrixCrossCheckTests`, `ReflowTests`, `UndoIntegrityTests`, `ExpandToggleTests` |
+| Canvas engine | `TilingSpaceTests`, `TilingStateTests`, `GridLayoutTests`, `WindowGapTests`, `MatrixCrossCheckTests`, `ReflowTests`, `UndoIntegrityTests`, `ExpandToggleTests` |
 | Coordinator | `ControllerGatewayTests`, `ControllerBulkOperationTests`, `CanvasDirectoryTests`, `CanvasSurfaceTests`, `WindowRegisterTests`, `WindowBirthTests`, `ReassertPlanTests` |
 | AX seam | `AccessibilityRearmTests`, `AXLivenessTests`, `AXWriteTests`, `AXConversionTests`, `AXFocusFallbackTests`, `LiveGatewayWiringTests`, `LiveGatewayMappingTests`, `FakeGatewayFidelityTests`, `HandleIdentityTests`, `ObservationRegistryTests`, `FrameWriterTests` |
 | Hotkeys and settings | `HotkeyServiceTests`, `HotkeyBindingTests`, `HotkeyRecorderTests`, `ShortcutParkTests`, `Shortcuts*Tests`, `SettingsShortcutsRebuildTests`, `SettingsFeaturesTabTests`, `RecorderButton*Tests` |

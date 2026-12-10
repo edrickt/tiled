@@ -34,6 +34,9 @@ final class DragTrackerTests: XCTestCase {
     /// The Features switches the tracker's context reads live.
     private var dragOutEnabled = true
     private var edgeResizeEnabled = true
+    /// The canvas's tile gap the provider serves. Zero is a flush canvas;
+    /// the gap tests stage one of their own.
+    private var windowGap: CGFloat = 0
 
     override func setUp() {
         super.setUp()
@@ -50,6 +53,7 @@ final class DragTrackerTests: XCTestCase {
         isDown = true
         dragOutEnabled = true
         edgeResizeEnabled = true
+        windowGap = 0
         tracker = configuredTracker()
     }
 
@@ -110,6 +114,7 @@ final class DragTrackerTests: XCTestCase {
                 self?.grids[key ?? .displayless] = updated
             },
             visibleFrame: { [weak self] _ in self?.visibleFrame ?? .zero },
+            windowGap: { [weak self] _ in self?.windowGap ?? 0 },
             screenFrame: { [weak self] _ in self?.screenFrame ?? .zero })
     }
 
@@ -339,6 +344,31 @@ final class DragTrackerTests: XCTestCase {
         tracker.mouseLifted()
 
         XCTAssertEqual(decisions, [.resize(2)])
+    }
+
+    /// A gapped canvas: the edge the user drags sits half a gap inside the
+    /// splitter it rides, so the commit must add that half back. Without
+    /// it every gapped drag would store a fraction half a gap short and
+    /// the tiles would creep towards each other as the gap grew.
+    func testAGappedEdgeCommitsTheSplitterBehindItsInset() {
+        windowGap = 20 // half a gap: 10 points on every side
+        // The left third on a gapped canvas: 10pt in from the screen's
+        // left edge, and its right edge 10pt short of the 1/3 splitter.
+        let leftThird = CGRect(x: 10, y: 10, width: 1000.0 / 3.0 - 20, height: 780)
+        tile(1, .sixthLeft, frame: leftThird)
+        XCTAssertEqual(
+            leftThird.maxX + 10, 1000.0 / 3.0, accuracy: 0.5,
+            "the tile's edge is one half gap inside the splitter")
+
+        // The hand takes that edge out to x=400. The splitter belongs at
+        // 400 + half the gap = 410, so the stored fraction is 0.41, not
+        // the window's own 0.4.
+        drag(1, from: leftThird,
+             to: CGRect(x: 10, y: 10, width: 390, height: 780), tracker: tracker)
+
+        XCTAssertEqual(
+            grid().sixthsLeftSplit, 0.41, accuracy: 0.001,
+            "the splitter sits half a gap beyond the window edge the drag landed on")
     }
 
     func testMarkingAnExpectedWriteKeepsThePendingEdgeReassert() {

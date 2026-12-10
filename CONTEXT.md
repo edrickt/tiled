@@ -46,7 +46,7 @@ An atomic unit of the shared 4×2 refinement both layouts are built from; overla
 _Avoid_: sub-tile, block
 
 **Splitter**:
-A movable divider between tiles whose fraction the drag-resize loop updates, while shared-edge resizing is enabled; screen edges are fixed, not splitters. Off commits no fraction and the mouse-up reassert puts every tile back under the stored splits, while Reset Splitters still works. Dragging an edge that sits on a screen edge moves no splitter, yet the mouse-up still reasserts: the screen edge snaps back to the visible frame — free mid-drag, snapped back on release.
+A movable divider between tiles whose fraction the drag-resize loop updates, while shared-edge resizing is enabled; screen edges are fixed, not splitters. Off commits no fraction and the mouse-up reassert puts every tile back under the stored splits, while Reset Splitters still works. Dragging an edge that sits on a screen edge moves no splitter, yet the mouse-up still reasserts: the screen edge snaps back to the visible frame — free mid-drag, snapped back on release, half a window gap inside that frame when a gap is set.
 _Avoid_: divider, separator, boundary (the code name is GridBoundary)
 
 **Visible frame**:
@@ -54,13 +54,18 @@ The one display geometry a canvas tiles against: the visible frame of the displa
 _Avoid_: screen bounds, monitor frame, working area (one step of the screen-resolution chain, not the canvas's stored geometry)
 _Code_: `TilingSpace.visibleFrame` (replaces the per-window `Context.boundsOf`)
 
+**Window gap**:
+The empty space a canvas keeps between its tiles, in points, set in Settings → Features → Window gap (0–24; 0 is the default and leaves the tiles flush). Every slot rect is inset by half the gap on each side, so two neighbours sit one whole gap apart and the outermost tiles keep half a gap from the visible frame. The gap is drawn *around* the splitters and never moves one: a stored fraction still names the same line, and a window's edge sits exactly half a gap inside it — an offset the live drag commit and the reassert's achieved-edge reconcile undo before they read a splitter, so a gapped drag cannot creep the grid. The gap is canvas geometry like the visible frame, so changing it re-derives every canvas at once and a hidden canvas takes it on the swipe back. An expanded window covers the visible frame with no gap, and an untiled window keeps its ungapped quarter-sized floating frame.
+_Avoid_: margin, padding, spacing, border (the outer inset is half the gap, not a second setting)
+_Code_: `TilingSpace.windowGap` (stamped at the canvas funnel from `FeaturePolicy.windowGap`), `GridLayout.rect(for:in:gap:)`, `GridLayout.update(edge:of:toPosition:in:occupants:gap:)`
+
 **Reassert**:
 Putting the screen back on the grid after a drag: the canvas reconciles any app-clamped edge back to the dragged window's achieved frame, re-derives every non-expanded tiled occupant's rect under its one visible frame, re-fills every expanded window to that same frame (an expanded window covers the screen, so it follows a changed visible frame but never moves into its slot), and writes them — the dragged window included, unlike a resize mid-drag. One reassert covers an edge drag's mouse-up, a title-bar snapback, a display change, a swipe back, and a splitter reset. Expanding supersedes a pending edge drag, and an expanded dragged window's screen-sized frame never reconciles a splitter.
 _Avoid_: settle (the placement pipeline's own step), reflow (reflow merges freed cells into a survivor; reassert changes no slot), refresh
 _Code_: `TilingSpace.reassert(_:context:)`, over the pure core `TilingSpace.reassertPlan(_:)`
 
 **Achieved frame**:
-Where an app actually left the window, which an app's minimum-size floor can hold short of the splitter the cursor moved. The reassert trusts the achieved frame over the splitter, so neighbours abut the window itself and never the splitter it could not reach. A frame that lands *smaller* than its target fell short by rounding or an inset, and its achieved edge wins the splitter, so no gap opens. A frame that lands *larger* than its target is a floor clamp (see Floor clamp): the window keeps its floor and the splitter keeps the position the drag gave it.
+Where an app actually left the window, which an app's minimum-size floor can hold short of the splitter the cursor moved. The reassert trusts the achieved frame over the splitter, so the splitter follows the window itself and never one it could not reach; with a window gap set, the neighbour keeps its half gap from the window. A frame that lands *smaller* than its target fell short by rounding or an inset, and its achieved edge wins the splitter, so the space between the tiles stays the width the gap names. A frame that lands *larger* than its target is a floor clamp (see Floor clamp): the window keeps its floor and the splitter keeps the position the drag gave it.
 _Avoid_: actual frame, clamped frame (a clamp is one cause), intent (the drag loop's pushed target, which is where we aimed, not where the app landed)
 _Code_: the dragged window's live frame, read at reassert
 
@@ -132,7 +137,7 @@ _Avoid_: saved shortcut, stored combo
 _Code_: `ShortcutPark` (both namespaces and the footer's two-state answer), `BulkRestorePlan`, `SnapshotRestorePlan`
 
 **Feature settings**:
-The Features tab's switches over Tiled's optional behaviors: the title-bar double-click expand gesture, reflow and its preferred side (Rightmost or Leftmost), drag-out untile, shared-edge resizing, and the default layout for new canvases. Every switch is global, persists in UserDefaults, and takes effect on the next action without a restart. The default layout is the one delayed choice: it seeds canvases established after the change and the next launch, never rewriting a canvas already on screen. The switches never disable the matching hotkey (Expand, Evict, Reset Splitters); they only change the gesture or the canvas's starting layout.
+The Features tab's settings over Tiled's optional behaviors: the title-bar double-click expand gesture, reflow and its preferred side (Rightmost or Leftmost), drag-out untile, shared-edge resizing, the default layout for new canvases, and the window gap. Every one is global and persists in UserDefaults. The window gap is the one immediate choice: it re-derives the tiles already on screen, because every rect derives from it. The switches take effect on the next action without a restart. The default layout is the one delayed choice: it seeds canvases established after the change and the next launch, never rewriting a canvas already on screen. The switches never disable the matching hotkey (Expand, Evict, Reset Splitters); they only change the gesture or the canvas's starting layout, and the gap changes no splitter.
 _Avoid_: preferences, options (the tab is Features; the stored values are feature settings)
 _Code_: `AppSettings`, `FeaturePolicy`, `SettingsFeaturesTab`
 

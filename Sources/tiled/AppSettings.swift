@@ -12,6 +12,12 @@ final class AppSettings {
     private static let dragOutKey = "dragOutEnabled"
     private static let edgeResizeKey = "edgeResizeEnabled"
     private static let defaultLayoutKey = "defaultLayout"
+    private static let windowGapKey = "windowGap"
+
+    /// The widest tile gap the app offers, in points. Stored values are
+    /// clamped to it, so a hand-edited defaults file can neither open a gap
+    /// wider than any tile nor derive a degenerate rect.
+    static let windowGapMaximum: CGFloat = 24
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -91,5 +97,28 @@ final class AppSettings {
             return LayoutKind(rawValue: raw) ?? .fresh
         }
         set { defaults.set(newValue.rawValue, forKey: Self.defaultLayoutKey) }
+    }
+
+    /// How much empty space separates tiled windows, in points. Every tile
+    /// is inset by half of it on each side, so two neighbours sit `gap`
+    /// apart and the tile nearest a screen edge keeps `gap / 2` from it.
+    /// Zero keeps the tiles flush, which is what Tiled shipped before the
+    /// setting existed. A value outside the supported range, or one that is
+    /// not a number at all, reads as no gap rather than a rect nothing can
+    /// derive.
+    var windowGap: CGFloat {
+        get {
+            guard defaults.object(forKey: Self.windowGapKey) != nil else { return 0 }
+            return Self.clampedGap(CGFloat(defaults.double(forKey: Self.windowGapKey)))
+        }
+        set { defaults.set(Double(Self.clampedGap(newValue)), forKey: Self.windowGapKey) }
+    }
+
+    /// Clamps a gap to `0...windowGapMaximum`. Non-finite input becomes no
+    /// gap: a NaN written by a corrupt store would otherwise poison every
+    /// rect derived on the canvas.
+    private static func clampedGap(_ value: CGFloat) -> CGFloat {
+        guard value.isFinite else { return 0 }
+        return min(max(value, 0), windowGapMaximum)
     }
 }

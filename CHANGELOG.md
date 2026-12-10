@@ -6,6 +6,15 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- A configurable window gap in Settings → Features (0–24 points, off by
+  default). Every tile keeps half the gap on every side, so neighbours sit
+  one gap apart and the screen's edges keep half. Tiles already on screen
+  move as you step the value. The gap is drawn around the splitters, never
+  by moving one: a dragged edge is mapped back to the line behind its half
+  gap, so resizing on a gapped canvas leaves the grid exactly where it was.
+
 ## [1.6.1] - 2026-12-08
 
 ### Fixed

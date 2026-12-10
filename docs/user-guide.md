@@ -269,9 +269,10 @@ stays inside the boundaries of the screen, never sliding off it. Since
 the drag is yours and the floor is the app's, the edge you are dragging
 keeps the position you gave it and covers over the minimum-size window:
 the two overlap, and dragging the splitter back past the neighbor's
-achieved edge makes them flush again. (A window that lands a few pixels
-*short* of its target by rounding or an inset still owns the splitter,
-so no gap opens.) Dragging an edge that coincides with the screen edge
+achieved edge makes them flush again, with the window gap restored between
+them. (A window that lands a few pixels *short* of its target by rounding or
+an inset still owns the splitter, so the space between the tiles stays the
+width the gap names.) Dragging an edge that coincides with the screen edge
 itself (the top edge of a right two-thirds window, say) moves no
 splitter. Screen edges are fixed, and the edge snaps back to the
 screen edge when you release: the drag is free while the button is
@@ -293,10 +294,10 @@ when the focused canvas has no tiled windows and no parked backup.
 
 ## Feature settings
 
-Settings → Features turns Tiled's optional behaviors on or off. Every switch
-takes effect immediately except Default layout, which seeds canvases created
-after the change and the next launch; a canvas already on screen keeps its
-stored layout.
+Settings → Features turns Tiled's optional behaviors on or off and sets the
+window gap. Every setting takes effect immediately except Default layout,
+which seeds canvases created after the change and the next launch; a canvas
+already on screen keeps its stored layout.
 
 - **Double-click a title bar to expand.** Off hands the double-click back to
   the app and macOS. The Expand to Fill Screen shortcut still works.
@@ -311,3 +312,9 @@ stored layout.
   Leftmost.
 - **Default layout.** Quarters (default) or Sixths for new canvases and the
   next launch. Canvases already on screen keep theirs.
+- **Window gap.** How many points of gap each tiled window keeps on every
+  side, 0–24 (0, the default, leaves the tiles flush). Two neighbours end up
+  one gap apart and the screen's edges half a gap. Tiles already on screen
+  move as you step the value, and no splitter moves: the gap is drawn around
+  them, so a window you resized keeps its size. Expanded windows still cover
+  the screen edge to edge.

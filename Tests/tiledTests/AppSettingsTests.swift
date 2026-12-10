@@ -114,4 +114,44 @@ final class AppSettingsTests: XCTestCase {
         XCTAssertEqual(settings.reflowDirection, .rightmost)
         XCTAssertEqual(settings.defaultLayout, .quarters)
     }
+
+    /// The tile gap defaults to flush: an install that never visited the
+    /// tab keeps the geometry it shipped with.
+    func testWindowGapDefaultsToFlush() {
+        let (settings, _) = makeSettings()
+        XCTAssertEqual(settings.windowGap, 0)
+    }
+
+    func testWindowGapPersists() {
+        let (_, defaults) = makeSettings()
+        AppSettings(defaults: defaults).windowGap = 8
+
+        XCTAssertEqual(AppSettings(defaults: defaults).windowGap, 8)
+    }
+
+    /// A stored value outside the supported range is clamped on read *and*
+    /// on write, so a hand-edited plist can neither open a gap wider than
+    /// any tile nor leave a negative one that would invert every rect.
+    func testWindowGapClampsToTheSupportedRange() {
+        let (_, defaults) = makeSettings()
+        let settings = AppSettings(defaults: defaults)
+
+        settings.windowGap = 400
+        XCTAssertEqual(settings.windowGap, AppSettings.windowGapMaximum)
+
+        settings.windowGap = -12
+        XCTAssertEqual(settings.windowGap, 0)
+
+        defaults.set(-30, forKey: "windowGap")
+        XCTAssertEqual(AppSettings(defaults: defaults).windowGap, 0)
+    }
+
+    /// A gap that is not a number at all reads as no gap: the canvas
+    /// derives every rect from it, and a NaN would poison the whole grid.
+    func testANonNumericWindowGapReadsAsFlush() {
+        let (_, defaults) = makeSettings()
+        defaults.set("wide", forKey: "windowGap")
+
+        XCTAssertEqual(AppSettings(defaults: defaults).windowGap, 0)
+    }
 }

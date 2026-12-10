@@ -104,6 +104,11 @@ final class TilingController {
                 return self.directory.storedCanvas(for: space ?? .displayless)?.visibleFrame
                     ?? .zero
             },
+            windowGap: { [weak self] space in
+                guard let self else { return 0 }
+                return self.directory.storedCanvas(for: space ?? .displayless)?.windowGap
+                    ?? 0
+            },
             screenFrame: { [weak self] space in
                 guard let self else { return .zero }
                 return self.directory.screenFrame(for: space ?? .displayless)
@@ -130,7 +135,8 @@ final class TilingController {
         frameOf: { [weak self] in self?.gateway.frame(of: $0) },
         preTileFrameOf: { [weak self] in self?.preTileFrame(of: $0) },
         refreshScreens: { [weak self] in self?.screenInventory?.invalidate() },
-        defaultLayout: { [weak self] in self?.features.defaultLayout() ?? .fresh })
+        defaultLayout: { [weak self] in self?.features.defaultLayout() ?? .fresh },
+        windowGap: { [weak self] in self?.features.windowGap() ?? 0 })
     /// The controller-owned identity register: the id each handle wears,
     /// the allocator, the death clock, and pending convergence checks.
     /// Ownership is read through the directory, so the canvas records
@@ -370,12 +376,23 @@ final class TilingController {
         }
     }
 
-    /// Pushes the switches the gateway owns. The other features are read
-    /// live where they are used; the title-bar tap is the one piece of
-    /// state the seam must be told about when the Features tab changes it.
+    /// Pushes the Features that must be applied immediately: the title-bar
+    /// tap the gateway arms, and the tile gap every canvas's rects derive
+    /// from. Reflow, drag-out, edge resizing, and the default layout read
+    /// their switches live at the next action, so they need no push.
     func applyFeatures() {
         gateway.setTitleBarDoubleClicksEnabled(
             features.titleBarDoubleClickExpand())
+        // The gap is canvas geometry like the visible frame: a change must
+        // land on the tiles already on screen, not wait for the next one.
+        // The live value is compared against what the canvases hold rather
+        // than a remembered copy, so the switch stays a live read and a
+        // canvas established since the last change costs nothing here.
+        let gap = features.windowGap()
+        let changed = directory.allKeys.contains { key in
+            directory.storedCanvas(for: key)?.windowGap != gap
+        }
+        if changed { windowGapChanged() }
     }
 
     /// Accessibility returned after a revoke while the app ran: the gateway
@@ -927,7 +944,7 @@ final class TilingController {
                 baseline = gateway.frame(of: handle)
             }
             if baseline == nil {
-                baseline = canvas.grid.rect(for: growth.from, in: canvas.visibleFrame)
+                baseline = canvas.rect(for: growth.from)
             }
             canvas.rollbackGrowth(growth)
         }
@@ -1120,6 +1137,19 @@ final class TilingController {
                 directory.clearStale(key)
             }
         }
+    }
+
+    /// The window gap changed: re-derive every canvas so the tiles on
+    /// screen take the new spacing now, not on the next tile. Same shape as
+    /// a display change — mark every canvas stale, reassert the visible
+    /// ones, and let a hidden one re-derive when the user swipes back
+    /// (writing an off-Space window blind could pull it onto the visible
+    /// Space) — because the gap, like the visible frame, is canvas geometry
+    /// that every rect derives from.
+    private func windowGapChanged() {
+        directory.markAllStale()
+        applyAll()
+        onChange?()
     }
 
     /// The window's frame as the app reports it: the silent-convergence

@@ -50,7 +50,8 @@ final class TilingSpaceHarness {
             gridProvider: DragTracker.GridProvider(
                 grid: { [weak self] _ in self?.space.grid ?? GridLayout() },
                 setGrid: { [weak self] updated, _ in self?.space.grid = updated },
-                visibleFrame: { [weak self] _ in self?.space.visibleFrame ?? .zero }),
+                visibleFrame: { [weak self] _ in self?.space.visibleFrame ?? .zero },
+                windowGap: { [weak self] _ in self?.space.windowGap ?? 0 }),
             onDragEnd: { [weak self] in self?.decisions.append($0) },
             scheduleDragEnd: { [weak self] fire in
                 self?.dragEndFires.append(fire)
@@ -116,10 +117,11 @@ final class TilingSpaceHarness {
         handles[id].flatMap { gateway.frame(of: $0) }
     }
 
-    /// The rect the canvas would write for `slot` under its own grid and
-    /// the injected bounds.
+    /// The rect the canvas would write for `slot` under its own grid, its
+    /// own tile gap, and the injected bounds.
     func rect(_ slot: Slot, in bounds: CGRect? = nil) -> CGRect {
-        space.grid.rect(for: slot, in: bounds ?? self.bounds)
+        guard let bounds else { return space.rect(for: slot) }
+        return space.grid.rect(for: slot, in: bounds, gap: space.windowGap)
     }
 
     /// The coordinator's handover: resolve the requester's record before

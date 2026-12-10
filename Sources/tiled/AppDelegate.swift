@@ -10,7 +10,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             reflowDirection: { [weak self] in self?.settings.reflowDirection ?? .rightmost },
             dragOutEnabled: { [weak self] in self?.settings.dragOutEnabled ?? true },
             edgeResizeEnabled: { [weak self] in self?.settings.edgeResizeEnabled ?? true },
-            defaultLayout: { [weak self] in self?.settings.defaultLayout ?? .fresh }),
+            defaultLayout: { [weak self] in self?.settings.defaultLayout ?? .fresh },
+            windowGap: { [weak self] in self?.settings.windowGap ?? 0 }),
         observeMouseUp: TilingController.observeLeftMouseUp,
         observeMouseDown: TilingController.observeLeftMouseDown,
         observeMouseDragged: TilingController.observeLeftMouseDragged,
@@ -415,8 +416,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             // The Features tab writes AppSettings directly; the gateway is
             // the one collaborator that must be told about the title-bar
-            // gesture immediately. Reflow, drag-out, and edge resizing read
-            // their switches live at the next action.
+            // gesture immediately, and the tile gap re-derives the tiles
+            // already on screen. Reflow, drag-out, edge resizing, and the
+            // default layout read their switches live at the next action.
             controller.onFeaturesChange = { [weak self] in
                 guard let self else { return }
                 self.controller.applyFeatures()

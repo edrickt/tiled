@@ -59,6 +59,15 @@ struct TilingSpace {
     /// so two occupants can never disagree about where their shared edge
     /// is. Never resolved from a window's own frame.
     var visibleFrame: CGRect = .zero
+    /// The empty space between this canvas's tiles, in points. Every slot
+    /// rect is inset by half of it on each side, so two neighbours sit
+    /// `windowGap` apart and the outermost tiles keep half of it from the
+    /// visible frame (see `rect(for:)`). The coordinator stamps it from the
+    /// Features setting at the canvas funnel, so a changed gap reaches the
+    /// next reassert without a restart; the canvas only stores and reads it.
+    /// Not a splitter: the gap never moves a stored fraction, which is why
+    /// it lives here and not in `GridLayout`.
+    var windowGap: CGFloat = 0
     /// Managed windows: the handle to reach them plus the frame untiling
     /// restores. A window records here when the coordinator hands it
     /// over, and leaves when an action forgets it.
@@ -1214,7 +1223,7 @@ struct TilingSpace {
                     window: id,
                     windowName: canvas.appName(id, context: context) ?? "A window",
                     kind: .restore,
-                    frame: canvas.grid.rect(for: from, in: canvas.visibleFrame)))
+                    frame: canvas.rect(for: from)))
         }
     }
 
@@ -1309,7 +1318,7 @@ struct TilingSpace {
             window: id,
             windowName: appName(id, context: context) ?? "That window",
             kind: .placement,
-            frame: grid.rect(for: slot, in: visibleFrame))
+            frame: rect(for: slot))
     }
 
     /// One failure per window per kind. A refused window an achieved-edge
@@ -1354,6 +1363,13 @@ struct TilingSpace {
     }
 
     // MARK: Placement helpers
+
+    /// The rect `slot` occupies on this canvas: the one place an occupant's
+    /// frame is derived, so the tile gap cannot be applied on one path and
+    /// forgotten on another.
+    func rect(for slot: Slot) -> CGRect {
+        grid.rect(for: slot, in: visibleFrame, gap: windowGap)
+    }
 
     /// Places `id` into `slot`. A refusal rolls the occupancy back through
     /// the move transaction; a deferred off-Space write stands and is
@@ -1472,7 +1488,7 @@ struct TilingSpace {
             // ignore would go unreported.
             let from = expanded[id] != nil
                 ? visibleFrame
-                : state.slot(of: id).map { grid.rect(for: $0, in: visibleFrame) }
+                : state.slot(of: id).map { rect(for: $0) }
             let result = context.frameWriter.write(
                 id, handle: record.handle, to: target,
                 bounds: visibleFrame, on: context.space, check: .none)
@@ -1679,7 +1695,7 @@ struct TilingSpace {
     ) -> FrameWriter.Result {
         guard let record = records[id], let slot = state.slot(of: id) else { return .refused }
         let bounds = visibleFrame
-        let target = grid.rect(for: slot, in: bounds)
+        let target = rect(for: slot)
         // The shared write policy: a no-op target counts as success
         // without a write, and a hidden canvas defers. The check is
         // `.none`: settle schedules the plan's convergence check, so a
@@ -1768,7 +1784,7 @@ struct TilingSpace {
                     window: moves[index].id,
                     windowName: appName(moves[index].id, context: context) ?? "A window",
                     kind: .move,
-                    frame: grid.rect(for: moves[index].to, in: visibleFrame)))
+                    frame: rect(for: moves[index].to)))
         }
         if !failures.isEmpty {
             // The batch is all-or-nothing: every survivor returns to the
@@ -1998,7 +2014,7 @@ struct TilingSpace {
         for occupants: [Slot: WindowID], context: Context
     ) {
         for (slot, id) in occupants where records[id] != nil {
-            let target = grid.rect(for: slot, in: visibleFrame)
+            let target = rect(for: slot)
             context.tracker.markExpected(id, target)
         }
     }
@@ -2269,7 +2285,7 @@ struct TilingSpace {
     /// evict.
     private func retileExpanded(_ id: WindowID, context: Context) -> FrameWriter.Result? {
         guard records[id] != nil, let slot = state.slot(of: id) else { return nil }
-        let target = grid.rect(for: slot, in: visibleFrame)
+        let target = rect(for: slot)
         let result = writeExpandedFrame(id, to: target, context: context)
         context.log("retile expanded win\(id) -> \(slot.rawValue) target=\(target)")
         return result
@@ -2375,13 +2391,14 @@ struct TilingSpace {
     /// (leave them alone otherwise), then derive every tiled,
     /// non-expanded occupant's rect under this canvas's one visible
     /// frame. The dragged window's achieved edge is reconciled into the
-    /// splitters BEFORE any rect is mapped, so neighbours abut the window
-    /// itself rather than a splitter the app could not reach.
+    /// splitters BEFORE any rect is mapped, so neighbours keep their half
+    /// gap from the window itself rather than from a splitter the app
+    /// could not reach.
     func reassertPlan(_ source: ReassertSource) -> ReassertPlan {
         let reconciled = reconciledGrid(source)
         var rects: [WindowID: CGRect] = [:]
         for (slot, occupant) in state.occupants where expanded[occupant] == nil {
-            rects[occupant] = reconciled.rect(for: slot, in: visibleFrame)
+            rects[occupant] = reconciled.rect(for: slot, in: visibleFrame, gap: windowGap)
         }
         return ReassertPlan(grid: reconciled, rects: rects)
     }
@@ -2416,7 +2433,7 @@ struct TilingSpace {
         for edge in TileEdge.allCases {
             reconciled.update(
                 edge: edge, of: slot, toPosition: edge.position(in: achieved),
-                in: visibleFrame, occupants: occupied)
+                in: visibleFrame, occupants: occupied, gap: windowGap)
         }
         return reconciled
     }
@@ -2468,8 +2485,8 @@ struct TilingSpace {
         var pass = writeRects(plan.rects, context: context)
         failures += pass.failures
         // A neighbour whose app rounds or insets the frame it is written
-        // falls short of the splitter and leaves a gap. Read every
-        // written occupant's achieved frame back; a diverged splitter
+        // falls short of its target and widens the gap on that side. Read
+        // every written occupant's achieved frame back; a diverged splitter
         // edge moves its splitter to the achieved position, then the
         // layout is re-planned and re-written. Bounded: the reported
         // row-rounding case converges in one extra pass, and the cap
@@ -2501,11 +2518,12 @@ struct TilingSpace {
     /// Reconciles every written occupant's achieved edge back onto the
     /// splitter that edge rides, returning whether any splitter moved.
     /// An app that rounds or insets a programmatically-written frame can
-    /// leave a neighbour short of the splitter, opening a gap; the
-    /// achieved edge is authoritative, exactly as the dragged window's
-    /// is, so the splitter follows it and the tiles abut. An edge on a
-    /// screen edge has no boundary (fixed) and is left alone: the
-    /// residual an app cannot remove lands there, never between tiles.
+    /// leave a neighbour short of its target and widen the tile gap on
+    /// that side; the achieved edge is authoritative, exactly as the
+    /// dragged window's is, so the splitter follows it and the gap is even
+    /// again. An edge on a screen edge has no boundary (fixed) and is left
+    /// alone: the residual an app cannot remove lands there, never between
+    /// tiles.
     /// A window whose app *floor* refused the requested shrink grew past
     /// its target instead of falling short; it keeps its floor where it
     /// stands and the splitter stays where the drag put it, so the two
@@ -2544,7 +2562,7 @@ struct TilingSpace {
                 else { continue }
                 if reconciled.update(
                     edge: edge, of: slot, toPosition: landed,
-                    in: visibleFrame, occupants: occupied)
+                    in: visibleFrame, occupants: occupied, gap: windowGap)
                 {
                     changed = true
                 }

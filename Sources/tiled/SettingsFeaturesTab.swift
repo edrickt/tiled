@@ -1,13 +1,14 @@
 import AppKit
 
-/// The Features tab: the optional behaviors that used to be unconditional.
+/// The Features tab: the optional behaviors that used to be unconditional,
+/// plus the one numeric setting, the tile gap.
 /// Owns its controls and writes the shared `AppSettings` directly; the
-/// shell forwards `onFeatureChange` so the delegate can push the one
-/// setting the window gateway must know immediately (the title-bar tap).
+/// shell forwards `onFeatureChange` so the delegate can push the settings
+/// that must land immediately (the title-bar tap and the tile gap).
 /// Every other switch is read live by the engine at its next use.
 final class FeaturesTab: NSObject {
     private let settings: AppSettings
-    /// Fired after any switch commits. The shell forwards it to the
+    /// Fired after any control commits. The shell forwards it to the
     /// delegate; tests use it to pin that a write happened once.
     var onFeatureChange: (() -> Void)?
 
@@ -17,6 +18,8 @@ final class FeaturesTab: NSObject {
     private var reflowCheckbox: NSButton!
     private var reflowDirectionPopup: NSPopUpButton!
     private var defaultLayoutPopup: NSPopUpButton!
+    private var windowGapStepper: NSStepper!
+    private var windowGapValueLabel: NSTextField!
 
     /// First control, for the shell's initial-focus placement.
     var firstControl: NSButton? { titleBarCheckbox }
@@ -53,7 +56,8 @@ final class FeaturesTab: NSObject {
         view.addSubview(scroll)
 
         let intro = NSTextField(wrappingLabelWithString:
-            "Turn Tiled's optional behaviors on or off. Changes take effect immediately.")
+            "Turn Tiled's optional behaviors on or off, and set the gap between tiles. "
+                + "Changes take effect immediately.")
         intro.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         intro.textColor = .secondaryLabelColor
         stack.addArrangedSubview(intro)
@@ -112,6 +116,33 @@ final class FeaturesTab: NSObject {
             "New canvases start in this layout; canvases already on screen keep theirs. "
                 + "Takes effect for new displays and Spaces, and on the next launch."))
 
+        windowGapStepper = NSStepper()
+        windowGapStepper.identifier = NSUserInterfaceItemIdentifier("feature-windowGap")
+        windowGapStepper.minValue = 0
+        windowGapStepper.maxValue = Double(AppSettings.windowGapMaximum)
+        windowGapStepper.increment = 1
+        windowGapStepper.autorepeat = true
+        windowGapStepper.valueWraps = false
+        windowGapStepper.target = self
+        windowGapStepper.action = #selector(windowGapChanged(_:))
+        windowGapStepper.toolTip =
+            "Empty space around each tiled window, in points. 0 leaves the tiles flush."
+        windowGapStepper.setAccessibilityLabel("Window gap")
+        windowGapValueLabel = NSTextField(labelWithString: gapValueText(settings.windowGap))
+        windowGapValueLabel.font = .monospacedDigitSystemFont(
+            ofSize: NSFont.smallSystemFontSize, weight: .regular)
+        // The reading is a status, not a control: it must not squeeze the
+        // stepper or be truncated by a narrow window.
+        windowGapValueLabel.setContentHuggingPriority(.defaultHigh, for: .horizontal)
+        windowGapValueLabel
+            .setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
+        stack.addArrangedSubview(
+            stepperRow("Window gap", stepper: windowGapStepper, value: windowGapValueLabel))
+        stack.addArrangedSubview(hint(
+            "The gap between tiled windows. Each tile keeps half of it on every side, so "
+                + "neighbours sit one gap apart and the screen's edges keep half. "
+                + "0 (the default) leaves the tiles flush. Tiles on screen move as you step."))
+
         reflowCheckbox = checkbox(
             "Grow a neighbouring window into freed space",
             identifier: "feature-reflow",
@@ -157,6 +188,8 @@ final class FeaturesTab: NSObject {
         reflowDirectionPopup?.isEnabled = settings.reflowEnabled
         defaultLayoutPopup?.selectItem(
             at: LayoutKind.allCases.firstIndex(of: settings.defaultLayout) ?? 0)
+        windowGapStepper?.doubleValue = Double(settings.windowGap)
+        windowGapValueLabel?.stringValue = gapValueText(settings.windowGap)
     }
 
     // MARK: Controls
@@ -194,6 +227,27 @@ final class FeaturesTab: NSObject {
         return row
     }
 
+    private func stepperRow(
+        _ title: String, stepper: NSStepper, value: NSTextField
+    ) -> NSStackView {
+        let row = NSStackView()
+        row.orientation = .horizontal
+        row.spacing = 8
+        let label = NSTextField(labelWithString: title)
+        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        row.addArrangedSubview(label)
+        row.addArrangedSubview(stepper)
+        row.addArrangedSubview(value)
+        return row
+    }
+
+    /// How a gap reads beside the stepper: whole points, since the control
+    /// steps in whole points and "4.0 pt" would suggest a precision the
+    /// setting does not offer.
+    private func gapValueText(_ gap: CGFloat) -> String {
+        "\(Int(gap.rounded())) pt"
+    }
+
     // MARK: Actions
 
     @objc private func titleBarToggled(_ sender: NSButton) {
@@ -228,6 +282,16 @@ final class FeaturesTab: NSObject {
         let index = sender.indexOfSelectedItem
         guard LayoutKind.allCases.indices.contains(index) else { return }
         settings.defaultLayout = LayoutKind.allCases[index]
+        onFeatureChange?()
+    }
+
+    @objc private func windowGapChanged(_ sender: NSStepper) {
+        // The store clamps to the supported range; read it back so the
+        // field can never show a value the tiles will not use.
+        let value = sender.doubleValue.rounded()
+        settings.windowGap = CGFloat(value)
+        sender.doubleValue = Double(settings.windowGap)
+        windowGapValueLabel.stringValue = gapValueText(settings.windowGap)
         onFeatureChange?()
     }
 }

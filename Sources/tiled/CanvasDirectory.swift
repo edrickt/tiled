@@ -27,6 +27,10 @@ final class CanvasDirectory {
     /// Features change reaches canvases created after it without a
     /// directory rebuild; canvases already in the table keep their own.
     private let defaultLayout: () -> LayoutKind
+    /// The empty space between tiles, in points, stamped onto a canvas
+    /// every time it is mutated so a Features change reaches the next
+    /// reassert. Read live for the same reason as `defaultLayout`.
+    private let windowGap: () -> CGFloat
     /// Drops the production display memo before a canvas mutation reads
     /// the screen list. A Dock or menu-bar change can post no display
     /// notification, so the memoized provider must be refreshed at action
@@ -61,7 +65,8 @@ final class CanvasDirectory {
         frameOf: @escaping (WindowHandle) -> CGRect?,
         preTileFrameOf: @escaping (WindowHandle) -> CGRect?,
         refreshScreens: @escaping () -> Void = {},
-        defaultLayout: @escaping () -> LayoutKind = { .fresh }
+        defaultLayout: @escaping () -> LayoutKind = { .fresh },
+        windowGap: @escaping () -> CGFloat = { 0 }
     ) {
         self.screens = screens
         self.activeSpace = activeSpace
@@ -70,6 +75,7 @@ final class CanvasDirectory {
         self.preTileFrameOf = preTileFrameOf
         self.refreshScreens = refreshScreens
         self.defaultLayout = defaultLayout
+        self.windowGap = windowGap
     }
 
     // MARK: Canvas table
@@ -95,14 +101,17 @@ final class CanvasDirectory {
     /// Dock toggle that fired no display-change notification never leaves
     /// an action sized from stale geometry; an existing canvas is then
     /// updated in place, a new one established with its own display's
-    /// visible frame. Every state change goes through here so no surface
-    /// can write around the stored frame.
+    /// visible frame. The tile gap is stamped here for the same reason: it
+    /// is geometry every rect derives from, and a setting change must
+    /// reach the next reassert without a restart. Every state change goes
+    /// through here so no surface can write around the stored frame.
     @discardableResult
     func withCanvas<T>(
         _ space: TilingSpaceKey, _ body: (inout TilingSpace) -> T
     ) -> T {
         refreshFrames([space])
         var value = spaces[space] ?? establishedCanvas(for: space)
+        value.windowGap = windowGap()
         let result = body(&value)
         spaces[space] = value
         return result
