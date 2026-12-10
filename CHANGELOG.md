@@ -6,6 +6,8 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.7.0] - 2026-12-10
+
 ### Added
 
 - A configurable window gap in Settings → Features (0–24 points, off by
@@ -14,6 +16,17 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   move as you step the value. The gap is drawn around the splitters, never
   by moving one: a dragged edge is mapped back to the line behind its half
   gap, so resizing on a gapped canvas leaves the grid exactly where it was.
+
+### Fixed
+
+- A tiled window that an app resizes on its own is put back in its slot.
+  Closing one of two Terminal tabs drops the tab bar and a line with it;
+  a player or an app sizing itself to its content does the same shape of
+  change. The slot now owns the frame again once the app's frames go quiet
+  (about half a second), writing that one window and never a splitter, and
+  the app's answer is accepted, so an app that rounds to a character grid
+  or holds a minimum size keeps the size it can reach instead of being
+  written to on every frame it emits.
 
 ## [1.6.1] - 2026-12-08
 
