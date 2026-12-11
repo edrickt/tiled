@@ -41,6 +41,7 @@ final class ControllerHarness {
     private let screenValues: ScreenValues
     private let dragEndLog = FireLog()
     private let verifyLog = FireLog()
+    private let serverPollLog = FireLog()
     private let pruneLog = FireLog()
     /// Cursor-move handlers captured from the injectable registrar, in
     /// registration order. A suite fires one through `fireCursorMove(to:)`.
@@ -72,6 +73,28 @@ final class ControllerHarness {
     /// How many scheduled verifications were cancelled (superseded).
     var verifyCancels: Int { verifyLog.cancels }
 
+    /// Server-list re-checks captured from the injectable scheduler, in
+    /// order. The destroy path schedules these when the window server
+    /// still names the window at the report; a suite fires them to elapse
+    /// the re-check window deterministically.
+    var serverPollFires: [() -> Void] {
+        get { serverPollLog.fires }
+        set { serverPollLog.fires = newValue }
+    }
+
+    /// Lets the server-list re-check window elapse: fires every captured
+    /// poll, including the ones later polls schedule, until the chain
+    /// exhausts. A window the server keeps listing ends up at its
+    /// confirmation check; a window the list drops mid-chain releases at
+    /// the ask that first reads the absence.
+    func fireAllServerPolls() {
+        while !serverPollLog.fires.isEmpty {
+            let fires = serverPollLog.fires
+            serverPollLog.fires.removeAll()
+            fires.forEach { $0() }
+        }
+    }
+
     /// Prune ticks captured from the injectable scheduler. A suite fires
     /// one instead of waiting out the production interval.
     var pruneFires: [() -> Void] {
@@ -93,6 +116,7 @@ final class ControllerHarness {
         scheduleDragEnd: DragTracker.DragEndScheduler? = nil,
         scheduleReleaseDecision: DragTracker.DragEndScheduler? = nil,
         scheduleVerify: DragTracker.DragEndScheduler? = nil,
+        scheduleServerPoll: TilingController.ServerPollScheduler? = nil,
         schedulePrune: TilingController.PruneScheduler? = nil,
         deathConfirmation: TimeInterval = 0,
         now: @escaping () -> Date = Date.init,
@@ -125,6 +149,10 @@ final class ControllerHarness {
             scheduleVerify: scheduleVerify ?? { fire in
                 verify.fires.append(fire)
                 return { verify.cancels += 1 }
+            },
+            scheduleServerPoll: scheduleServerPoll ?? { _, fire in
+                serverPoll.fires.append(fire)
+                return { serverPoll.cancels += 1 }
             },
             schedulePrune: schedulePrune ?? { _, fire in
                 prune.fires.append(fire)

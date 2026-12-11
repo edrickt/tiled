@@ -320,6 +320,24 @@ final class FakeWindowGateway: WindowGateway {
         destroyedHandlers[handle]?()
     }
 
+    private var appTerminationHandler:
+        ((pid_t, [WindowHandle]) -> Void)?
+
+    func observeAppTerminations(
+        _ onTerminated: @escaping (pid_t, [WindowHandle]) -> Void
+    ) {
+        appTerminationHandler = onTerminated
+    }
+
+    /// Test control: simulates the workspace's app-termination
+    /// notification for `pid`. Kills the named handles first (a
+    /// terminated app's windows are gone) and then routes the event,
+    /// mirroring the live adapter's drop-bindings-then-report order.
+    func simulateAppTerminated(pid: pid_t, killing handles: [WindowHandle]) {
+        for handle in handles { kill(handle) }
+        appTerminationHandler?(pid, handles)
+    }
+
     func kill(_ handle: WindowHandle) {
         windows[handle]?.alive = false
         // A closed window leaves the window server's list at once: that

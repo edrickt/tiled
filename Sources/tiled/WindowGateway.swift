@@ -123,6 +123,16 @@ protocol WindowGateway: AnyObject {
     /// app that never issues this call may not appear in System
     /// Settings' list at all, leaving only the manual "+" path. Idempotent.
     func registerAccessibilityInterest()
+    /// Calls `onTerminated` when an app terminates, with the pid and the
+    /// handles whose bindings belonged to it. A terminated pid owns no
+    /// windows — the one death reading that needs no window-server
+    /// corroboration — so the controller releases that app's records on
+    /// the spot instead of waiting for the next prune sweep. Replaces any
+    /// previous handler. The live adapter observes the workspace's
+    /// termination notification; the fake exposes `simulateAppTerminated`
+    /// for tests.
+    func observeAppTerminations(
+        _ onTerminated: @escaping (pid_t, [WindowHandle]) -> Void)
     /// Releases the adapter's resources for a handle the controller has
     /// confirmed gone (a confirmed prune or an OS destroy report).
     /// Untile, evict, and drag-out do NOT release: a window that may

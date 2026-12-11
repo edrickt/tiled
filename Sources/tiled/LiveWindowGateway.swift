@@ -327,6 +327,11 @@ final class LiveWindowGateway: WindowGateway {
     /// app owns it, with the frame read once on the delivery path. Set
     /// by `observeWindowCreations`; nil until the controller subscribes.
     private var creationHandler: ((WindowHandle, CGRect?) -> Void)?
+    /// App-termination callback: the pid that quit and the handles whose
+    /// bindings belonged to it (dropped before the call). Set by
+    /// `observeAppTerminations`; nil until the controller subscribes.
+    private var appTerminationHandler:
+        ((pid_t, [WindowHandle]) -> Void)?
     /// App element per creation-subscribed pid, retained so the birth
     /// router can list the app's windows and so the notification can be
     /// removed. Keyed by pid, alongside the shared observers.
@@ -779,10 +784,22 @@ final class LiveWindowGateway: WindowGateway {
     /// whole pid, after the drop, so no per-handle release prunes twice.
     func appTerminated(pid: pid_t) {
         if pid == focusObserverPID { releaseFocusObserver() }
-        for handle in bindings.filter({ $0.value.pid == pid }).keys {
+        let handles = Array(bindings.filter({ $0.value.pid == pid }).keys)
+        for handle in handles {
             dropBinding(handle)
         }
         pruneObserver(for: pid)
+        // The controller owns the records: tell it before anything else
+        // looks, so a quitting app's tiled slots free on the notification
+        // instead of waiting for the next prune sweep. The bindings are
+        // already dropped, so the handles name records, not live seams.
+        appTerminationHandler?(pid, handles)
+    }
+
+    func observeAppTerminations(
+        _ onTerminated: @escaping (pid_t, [WindowHandle]) -> Void
+    ) {
+        appTerminationHandler = onTerminated
     }
 
     func liveness(of handle: WindowHandle) -> Liveness {
@@ -2774,20 +2791,52 @@ final class LiveWindowGateway: WindowGateway {
         return numbers
     }
 
-    /// The private but stable window-number attribute: the `CGWindowID`
-    /// the window server lists the window under. It is the only way to
-    /// tie a window handle to that list, and an unreadable attribute only
-    /// costs the handle fast death confirmation. Read at adoption, while
-    /// the element still answers: at death time it is already gone.
+    /// The window's `CGWindowID` — the id the window server lists it under.
+    /// It is the only way to tie a window handle to that list, and an
+    /// unreadable answer only costs the handle fast death confirmation.
+    /// Read at adoption, while the element still answers: at death time
+    /// it is already gone.
+    ///
+    /// Two reads, in order. The `AXWindowNumber` attribute is the
+    /// official one, but macOS builds have stopped answering it to every
+    /// assistive client — TextEdit and Terminal both return
+    /// `.attributeUnsupported` (−25205), which silently degraded the
+    /// death oracle to the full confirmation window on every close. The
+    /// HIServices entry point `_AXUIElementGetWindow` reads the same id
+    /// without the attribute; it is the route yabai-class managers use
+    /// and it answers where the attribute does not. An OS that drops the
+    /// symbol degrades back to the attribute path instead of crashing.
+    /// Like the SkyLight table above, the symbol is looked up with
+    /// `dlsym`, never linked.
     static func windowNumber(of element: AXUIElement?) -> CGWindowID? {
         guard let element else { return nil }
         var value: CFTypeRef?
-        guard
+        if
             AXUIElementCopyAttributeValue(
                 element, windowNumberAttribute as CFString, &value) == .success,
             let number = value as? NSNumber
+        {
+            return CGWindowID(truncating: number)
+        }
+        return privateWindowID(of: element)
+    }
+
+    private typealias AXGetWindowFn = @convention(c) (
+        AXUIElement, UnsafeMutablePointer<CGWindowID>
+    ) -> AXError
+
+    /// The HIServices private symbol, resolved once from the process's
+    /// own loaded frameworks (HIServices ships inside
+    /// ApplicationServices, which this file already imports and links).
+    private static let getWindowSymbol: UnsafeMutableRawPointer? = dlsym(
+        dlopen(nil, RTLD_LAZY), "_AXUIElementGetWindow")
+
+    private static func privateWindowID(of element: AXUIElement) -> CGWindowID? {
+        guard let symbol = getWindowSymbol,
+            let getWindow = unsafeBitCast(symbol, to: AXGetWindowFn?.self)
         else { return nil }
-        return CGWindowID(truncating: number)
+        var id = CGWindowID()
+        return getWindow(element, &id) == .success && id != 0 ? id : nil
     }
 
     /// Whether `pid` still exists. `NSRunningApplication` knows every

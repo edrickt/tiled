@@ -23,6 +23,18 @@ final class TilingController {
     /// `.common` mode so a long-open menu cannot stall cleanup.
     typealias PruneScheduler = (_ interval: TimeInterval, _ fire: @escaping () -> Void) -> () -> Void
 
+    /// One-shot server-list re-check scheduler: schedule one delayed fire,
+    /// return the cancel. Injectable so the destroy path's bounded re-poll
+    /// (see `pollServerListing`) stays off the test runloop.
+    typealias ServerPollScheduler = (_ delay: TimeInterval, _ fire: @escaping () -> Void) -> () -> Void
+
+    /// The production server-poll scheduler: one main-queue timer.
+    static let scheduleServerPollOnMain: ServerPollScheduler = { delay, fire in
+        let item = DispatchWorkItem(block: fire)
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: item)
+        return { item.cancel() }
+    }
+
     /// The production prune scheduler: a repeating main-runloop timer that
     /// also fires while a menu is tracking.
     static let schedulePruneOnMain: PruneScheduler = { interval, fire in
@@ -46,6 +58,7 @@ final class TilingController {
     /// Convergence-check scheduler for the late silent-ignore verification.
     /// Injectable so tests fire verifications without waiting 3.5s.
     private let scheduleVerify: DragTracker.DragEndScheduler
+    private let scheduleServerPoll: ServerPollScheduler
     /// The memoized display list behind the production `screens`
     /// provider; nil when a suite injected its own list.
     private let screenInventory: ScreenInventory?
@@ -229,6 +242,7 @@ final class TilingController {
         scheduleDragEnd: @escaping DragTracker.DragEndScheduler = DragTracker.scheduleDragEndOnMain,
         scheduleReleaseDecision: @escaping DragTracker.DragEndScheduler = DragTracker.scheduleReleaseDecisionOnMain,
         scheduleVerify: @escaping DragTracker.DragEndScheduler = DragTracker.scheduleVerifyOnMain,
+        scheduleServerPoll: @escaping ServerPollScheduler = TilingController.scheduleServerPollOnMain,
         schedulePrune: @escaping PruneScheduler = TilingController.schedulePruneOnMain,
         screens: ScreenProvider? = nil,
         deathConfirmation: TimeInterval = 3.0,
@@ -245,6 +259,7 @@ final class TilingController {
         self.scheduleDragEnd = scheduleDragEnd
         self.scheduleReleaseDecision = scheduleReleaseDecision
         self.scheduleVerify = scheduleVerify
+        self.scheduleServerPoll = scheduleServerPoll
         self.deathConfirmation = deathConfirmation
         self.now = now
         self.uptime = uptime
@@ -303,6 +318,16 @@ final class TilingController {
             self.directory.markAllStale()
             self.applyAll()
             self.onChange?()
+        }
+        // A quit is the one death reading that needs no window-server
+        // corroboration: a terminated pid owns no windows. The adapter
+        // already watches the workspace's termination notification to
+        // retire its own bookkeeping; hearing it here frees that app's
+        // tiled slots on the notification instead of waiting for the next
+        // prune sweep — which is the lag a Cmd+W that quits a single-
+        // window app otherwise showed.
+        gateway.observeAppTerminations { [weak self] pid, handles in
+            self?.appTerminated(pid: pid, handles: handles)
         }
         // Mouse presses/drags supply the hand evidence a move tick cannot
         // carry (see DragTracker.mousePressed/mouseDragged), and mouse-up
@@ -1961,16 +1986,73 @@ final class TilingController {
         // `deathConfirmation` before it trusts the reading. The scheduler's
         // delay is what buys the second observation: an interval shorter
         // than the confirmation window would re-read the same instant.
+        //
+        // Before paying that window, though: the close's removal from the
+        // server list can trail the destroyed report by a beat (live
+        // traces show Terminal and TextEdit windows still listed on the
+        // first ask, gone on a later one), which would read like a report
+        // the server does not corroborate. Re-ask the cheap non-AX oracle
+        // for a short bounded window first; see `pollServerListing`.
         let first = register.deathClock(id, seenAt: uptime())
         guard uptime() - first >= deathConfirmation else {
             dbg("destroyed win\(id): dead handle sighted, awaiting confirmation")
+            pollServerListing(
+                id: id, handle: handle, remaining: Self.serverListingPollAttempts)
+            return
+        }
+        releaseDead(id: id, handle: handle)
+    }
+
+    /// The destroy path's window-server re-checks. The first listing read
+    /// can still name a closing window (the removal trails the AX
+    /// destroyed report), and reading that as "not corroborated" paid the
+    /// full confirmation window on an ordinary close. So re-ask the list
+    /// — a non-AX, one-read oracle — every `serverListingPollInterval`
+    /// until `serverListingPollAttempts` asks are spent. Absence releases
+    /// the slot on the spot. A window the server keeps naming (a display
+    /// teardown lists its live windows the whole time) hands back to the
+    /// confirmation window the caller armed by starting the death clock:
+    /// the confirmation release waits out `deathConfirmation` as before,
+    /// and the death-clock sighting the caller recorded keeps the poll
+    /// window from counting as confirmation time. Nothing here releases
+    /// on "still listed" — only on absence, the same standard the first
+    /// read and the prune sweep hold. A window released meanwhile (the
+    /// prune cadence beat the polls) makes the registry drop the id, and
+    /// the next ask no-ops.
+    private func pollServerListing(
+        id: WindowID, handle: WindowHandle, remaining: Int
+    ) {
+        guard register.liveID(for: handle) != nil else { return }
+        if gateway.windowServerListing(of: handle) == false {
+            dbg(
+                "destroyed win\(id): window server confirms the close (re-check); "
+                    + "releasing slot now")
+            releaseDead(id: id, handle: handle)
+            return
+        }
+        guard remaining > 1 else {
+            dbg("destroyed win\(id): server keeps listing the window; confirmation window decides")
             _ = scheduleVerify { [weak self] in
                 self?.confirmDestroyed(handle)
             }
             return
         }
-        releaseDead(id: id, handle: handle)
+        _ = scheduleServerPoll(Self.serverListingPollInterval) { [weak self] in
+            self?.pollServerListing(id: id, handle: handle, remaining: remaining - 1)
+        }
     }
+
+    /// The re-check cadence: `serverListingPollInterval` between asks,
+    /// `serverListingPollAttempts` asks total, so the poll window is
+    /// ~0.5s. The interval is the close's perceptible cost — the release
+    /// lands on the first ask that reads the absence, and live traces
+    /// show the list dropping the window within one or two asks — while
+    /// the read itself costs a millisecond or two, so a tight cadence is
+    /// nearly free. The window stays long enough to outlast the removal's
+    /// trail, and short enough that a teardown case still reaches its
+    /// confirmation release well inside the confirmation window.
+    static let serverListingPollInterval: TimeInterval = 0.05
+    static let serverListingPollAttempts = 10
 
     /// The destroy report's confirmation: probe again once the death
     /// window has run and release only if the death standard still agrees.
@@ -1985,6 +2067,22 @@ final class TilingController {
             return
         }
         releaseDead(id: id, handle: handle)
+    }
+
+    /// An app terminated. Its handles' bindings are already dropped by
+    /// the adapter; whatever records remain name windows that cannot
+    /// exist, so each slot frees on the spot. The pid itself is enough to
+    /// prove death — `liveness` already answers `.dead` for a gone
+    /// process — so no window-server read, death clock, or confirmation
+    /// applies here. Handles with no record (untiled births, released
+    /// slots) fall through untouched.
+    private func appTerminated(pid: pid_t, handles: [WindowHandle]) {
+        for handle in handles {
+            guard let id = register.liveID(for: handle) else { continue }
+            dbg("terminated pid \(pid) win\(id): releasing slot now")
+            releaseDead(id: id, handle: handle)
+        }
+        onChange?()
     }
 
     /// Releases one confirmed-dead window's slot and record. The caller

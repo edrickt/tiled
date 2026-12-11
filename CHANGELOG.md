@@ -6,6 +6,18 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- Closing a tiled window reflows its neighbour within about a tenth of a
+  second again on the macOS builds that stopped answering the private
+  `AXWindowNumber` attribute (−25205 to every assistive client), where the
+  close confirmation oracle had silently died and every close paid the full
+  3.5-second wait. The window-server id is now also read through the
+  HIServices `_AXUIElementGetWindow` entry point; the destroy report
+  re-asks the window server's list while the removal catches up with the
+  report; and an app that quits frees its tiled slots on the termination
+  notification instead of the next prune sweep.
+
 ## [1.7.3] - 2026-12-10
 
 ### Fixed
