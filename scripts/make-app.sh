@@ -16,14 +16,18 @@ BUILD=$(echo "$VERSION" | awk -F. '{ printf "%d%02d%02d", $1, $2, $3 }')
 
 # UNIVERSAL=1 builds a fat binary for Apple Silicon and Intel, which is what
 # a release ships. Local builds stay single-architecture because they are
-# twice as fast and nobody is distributing them.
+# twice as fast and nobody is distributing them. The directory comes from
+# SwiftPM, never a hand-built path: it moved from `.build/apple/Products/`
+# to `.build/out/Products/` across toolchains, so a release must not depend
+# on which one built it.
 if [[ "${UNIVERSAL:-0}" == "1" ]]; then
     swift build -c release --arch arm64 --arch x86_64
-    BINARY=".build/apple/Products/Release/tiled"
+    BIN_DIR=$(swift build -c release --arch arm64 --arch x86_64 --show-bin-path | tail -1)
 else
     swift build -c release
-    BINARY=".build/release/tiled"
+    BIN_DIR=$(swift build -c release --show-bin-path | tail -1)
 fi
+BINARY="$BIN_DIR/tiled"
 
 APP="build/Tiled.app"
 rm -rf "$APP"
