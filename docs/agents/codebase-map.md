@@ -52,6 +52,7 @@ Maintenance: after adding, moving, or deleting a source file, update the File in
 | Receipts and notices | `Sources/tiled/ActionReceipt.swift:8`, `Sources/tiled/NoticePresentation.swift:6`, `Sources/tiled/ShortcutNotice.swift:10` |
 | App settings defaults | `Sources/tiled/AppSettings.swift:5`, `Sources/tiled/FeaturePolicy.swift:1` |
 | Focus memo and activation helper | `Sources/tiled/FocusMemo.swift:9`, `Sources/tiled/NSApplication+Activate.swift` |
+| Window close and slot release | `Sources/tiled/TilingController.swift` (`windowDestroyed`, `pruneDeadWindows`), `Sources/tiled/WindowGateway.swift` (`windowServerListing(of:)`), `Sources/tiled/LiveWindowGateway.swift` (`windowServerListing`, `listedWindowNumbers`, `adopt`) |
 
 ## Task recipes
 
@@ -62,6 +63,8 @@ Maintenance: after adding, moving, or deleting a source file, update the File in
 **Change a menu row or user-facing wording.** Read `Sources/tiled/MenuModel.swift` (structure), `Sources/tiled/MenuReads.swift` (state), `Sources/tiled/MenuText.swift` (strings), `Sources/tiled/MenuBarPresenter.swift` (NSMenu). Test with `swift test --filter MenuModelTests`, `swift test --filter MenuTextTests`, `swift test --filter MenuBarCharacterizationTests`, then `make check`.
 
 **Change AX or window-write behavior.** Read `Sources/tiled/WindowGateway.swift` (contract), `Sources/tiled/FrameWriter.swift` (write policy), `Sources/tiled/LiveWindowGateway.swift` (adapter). Test hermetically with `swift test --filter LiveGatewayWiringTests` and `swift test --filter AXWriteTests`; the real adapter runs only via `scripts/run-repro.sh` before a release.
+
+**Fix a close, prune, or slot-release bug.** Read `windowDestroyed`, `confirmDestroyed`, `releaseDead`, and `pruneDeadWindows` in `Sources/tiled/TilingController.swift`; `Sources/tiled/WindowGateway.swift` (`windowServerListing(of:)`, the oracle a display teardown cannot fake); and `Sources/tiled/LiveWindowGateway.swift` (`livenessPass`, `listedWindowNumbers`, the `AXWindowNumber` read in `adopt`). ADR 0006 explains the two death standards. Test with `swift test --filter ControllerBulkOperationTests`, `swift test --filter AXLivenessTests`, `swift test --filter LiveGatewayWiringTests`, `swift test --filter LidSleepWakeTests`, then `make check`.
 
 **Fix a drag or resize bug.** Read `Sources/tiled/DragTracker.swift` (gesture decision, echo suppression, and the app self-resize repair), `Sources/tiled/TilingSpace.swift` (`reflow`, `writeRects`), and the drag callbacks in `Sources/tiled/TilingController.swift`. Test with `swift test --filter DragTrackerTests`, `swift test --filter ReflowTests`, `swift test --filter SplitterBackupDragTests`, then `make check`.
 
@@ -77,7 +80,7 @@ Maintenance: after adding, moving, or deleting a source file, update the File in
 
 ## Tests
 
-Suites live in `Tests/tiledTests/` (84 files, 1345 tests on the current tree). The hermetic suite needs no AX grant, no display, and no runloop; it drives the engine through `FakeWindowGateway.swift`, `TilingSpaceHarness.swift`, and `ControllerHarness.swift`, with `LiveGatewayFakes.swift` covering the live adapter's hermetic seam.
+Suites live in `Tests/tiledTests/` (84 files, 1351 tests on the current tree). The hermetic suite needs no AX grant, no display, and no runloop; it drives the engine through `FakeWindowGateway.swift`, `TilingSpaceHarness.swift`, and `ControllerHarness.swift`, with `LiveGatewayFakes.swift` covering the live adapter's hermetic seam.
 
 | Layer | Suites |
 |---|---|

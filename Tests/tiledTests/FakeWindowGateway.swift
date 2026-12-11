@@ -139,6 +139,8 @@ final class FakeWindowGateway: WindowGateway {
         busy.remove(handle)
         probeDead.remove(handle)
         hideFrames.remove(handle)
+        windowServerAbsent.remove(handle)
+        windowServerUnknown.remove(handle)
         if focused == handle { focused = nil }
         zOrder.removeAll { $0 == handle }
     }
@@ -167,6 +169,22 @@ final class FakeWindowGateway: WindowGateway {
         if probeDead.contains(handle) { return .dead }
         if !window.alive { return .dead }
         return busy.contains(handle) ? .unknown : .alive
+    }
+
+    /// Handles the window server no longer lists. `kill` marks a closed
+    /// window gone from both oracles; a display-teardown test leaves the
+    /// handle listed and makes AX read dead through `probeDead`, which is
+    /// the reading the timed confirmation exists for.
+    var windowServerAbsent: Set<WindowHandle> = []
+    /// Handles the adapter holds no window-server identity for: the live
+    /// adapter's unreadable window number. The listing is unknown, never
+    /// absence.
+    var windowServerUnknown: Set<WindowHandle> = []
+
+    func windowServerListing(of handle: WindowHandle) -> Bool? {
+        guard !windowServerUnknown.contains(handle) else { return nil }
+        if windowServerAbsent.contains(handle) { return false }
+        return windows[handle] != nil
     }
 
     func observe(
@@ -304,6 +322,10 @@ final class FakeWindowGateway: WindowGateway {
 
     func kill(_ handle: WindowHandle) {
         windows[handle]?.alive = false
+        // A closed window leaves the window server's list at once: that
+        // absence is the corroboration the close path reads before it
+        // waits out the death confirmation.
+        windowServerAbsent.insert(handle)
     }
 
     func refuseNextWrites(_ handle: WindowHandle, count: Int = 1) {

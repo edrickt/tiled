@@ -26,6 +26,10 @@ Native macOS window tiling with global hotkeys. It covers quarters, sixths, and 
   or off, and sets the window gap
 - Undo for displacements, plus expand (`⌥⇧⏎` or a title-bar
   double-click), evict, and splitter reset
+- Closing a tiled window grows its neighbour into the freed cells at once:
+  the window server's own window list confirms the close, so a display
+  change that churns a live window's Accessibility element cannot untangle
+  the board
 
 ## Install
 
@@ -66,7 +70,7 @@ and dead combos.
 
 ```bash
 swift build            # debug build
-make check             # unit suite (1345 tests) and the published count
+make check             # unit suite (1351 tests) and the published count
 make app               # release build bundled as build/Tiled.app
 ```
 

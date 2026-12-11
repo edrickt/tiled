@@ -45,6 +45,16 @@ protocol WindowGateway: AnyObject {
     /// `.dead` once the window is closed or its app quit; `.unknown`
     /// when the app was too busy to answer (never treated as dead).
     func liveness(of handle: WindowHandle) -> Liveness
+    /// Whether the window server still lists a window for `handle`: the
+    /// one death oracle Accessibility cannot lend, because a display
+    /// teardown relocates and rescales a live window's element without
+    /// ever removing the window itself. `false` is an absence the timed
+    /// death confirmation cannot buy more certainty about; `true` is a
+    /// live window whose element churned, and nil is no answer at all
+    /// (an app that does not expose the window's window-server number,
+    /// or a listing read that failed). Nil is never absence: a caller
+    /// that cannot corroborate a death waits the confirmation out.
+    func windowServerListing(of handle: WindowHandle) -> Bool?
     /// Calls `onChange` on resize/move, and `onDestroyed` when the window
     /// element itself is destroyed: the OS's own report that the window
     /// is gone, which lets the slot release at once instead of waiting

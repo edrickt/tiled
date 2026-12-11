@@ -144,12 +144,14 @@ swift tools/repro/destroy-notification-probe.swift <pid> <close|kill>
 third) and then either closes one through AX (the reported gesture's
 shape: Firefox closes the window a dragged tab left) or kills the whole
 app. A closed window's slot must release inside a two-second budget
-(observed releases are milliseconds). The
-adapter observes `AXUIElementDestroyed` and prunes on the spot, while a
-killed process has no notifications left to send and releases on the 5s
-tick plus 3s confirmation. The icon's cell count alone cannot tell a
-reflowed survivor from a ghost (both light the same cells), so the suite
-asserts the survivor's frame and, for a killed app, an empty icon.
+(observed releases are milliseconds): the adapter observes
+`AXUIElementDestroyed` and the window server's own window list confirms the
+window is gone, so the slot frees on the spot and the survivor reflows. A
+killed process has no notifications left to send, so it releases on the
+first 5s tick that reads it dead plus the 3s confirmation. The icon's cell
+count alone cannot tell a reflowed survivor from a ghost (both light the
+same cells), so the suite asserts the survivor's frame and, for a killed
+app, an empty icon.
 
 `destroy-notification-probe.swift` measures that notification's latency
 for any app (observed on the development machine: host app ~3ms; Firefox

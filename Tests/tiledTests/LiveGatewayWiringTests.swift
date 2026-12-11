@@ -18,7 +18,9 @@ final class LiveGatewayWiringTests: XCTestCase {
         writeRetrySleep: @escaping (TimeInterval) -> Void = { _ in },
         runningProcessIDs: @escaping () -> [pid_t] = { [] },
         ownProcessID: @escaping () -> pid_t = { 0 },
-        windowList: @escaping (pid_t) -> [AXUIElement]? = { _ in nil }
+        windowList: @escaping (pid_t) -> [AXUIElement]? = { _ in nil },
+        windowNumberReader: @escaping (AXUIElement?) -> CGWindowID? = { _ in nil },
+        windowServerNumbers: @escaping () -> Set<CGWindowID>? = { nil }
     ) -> LiveWindowGateway {
         LiveWindowGateway(
             observerDriver: observerDriver,
@@ -30,6 +32,8 @@ final class LiveGatewayWiringTests: XCTestCase {
             runningProcessIDs: runningProcessIDs,
             ownProcessID: ownProcessID,
             windowList: windowList,
+            windowNumberReader: windowNumberReader,
+            windowServerNumbers: windowServerNumbers,
             // Never arm a real session tap in the suite: it would consume
             // the test machine's clicks for the rest of the run.
             titleBarTapFactory: { _, _, _ in nil })
@@ -1493,5 +1497,78 @@ final class LiveGatewayWiringTests: XCTestCase {
         XCTAssertFalse(
             gateway.handleTitleBarMouseEvent(.up),
             "nothing was swallowed, so the release passes too")
+    }
+
+    // MARK: Window-server death corroboration
+
+    /// The close path's fast confirmation reads the window server's own
+    /// window list, which needs the window's server id. That id is read
+    /// once, at adoption: at death time the element that answers it is
+    /// already gone.
+    func testWindowServerListingAnswersFromTheNumberCachedAtAdoption() {
+        var listed: Set<CGWindowID>? = [4242]
+        let gateway = makeGateway(
+            windowNumberReader: { _ in 4242 },
+            windowServerNumbers: { listed })
+        let frames = CGRect(x: 10, y: 20, width: 200, height: 100)
+        let handle = gateway.registerTestWindow(
+            pid: 100, token: 7001, frames: FakeWindowFrames(frame: frames))
+
+        XCTAssertNil(
+            gateway.windowServerListing(of: handle),
+            "a handle whose number was never read has no window-server identity")
+
+        gateway.adoptTestWindow(
+            handle, token: 7001, frames: FakeWindowFrames(frame: frames))
+        XCTAssertEqual(
+            gateway.windowServerListing(of: handle), true,
+            "the cached number is in the server's list")
+
+        listed = [9999]
+        XCTAssertEqual(
+            gateway.windowServerListing(of: handle), false,
+            "a list without the cached number is an absence")
+
+        listed = nil
+        XCTAssertNil(
+            gateway.windowServerListing(of: handle),
+            "a listing read that failed is no answer, never an absence")
+    }
+
+    /// An app that will not name the window's server id gets no fast
+    /// confirmation: the handle keeps no identity to ask about.
+    func testWindowServerListingIsUnknownWithoutAWindowNumber() {
+        let gateway = makeGateway(
+            windowNumberReader: { _ in nil }, windowServerNumbers: { [4242] })
+        let frames = CGRect(x: 10, y: 20, width: 200, height: 100)
+        let handle = gateway.registerTestWindow(
+            pid: 100, token: 7001, frames: FakeWindowFrames(frame: frames))
+
+        gateway.adoptTestWindow(
+            handle, token: 7001, frames: FakeWindowFrames(frame: frames))
+
+        XCTAssertNil(gateway.windowServerListing(of: handle))
+    }
+
+    /// A churned element re-adopts the same window, so an unreadable
+    /// number on the fresh element must keep the id the first adoption
+    /// read: the window itself outlives its element.
+    func testAChurnedAdoptionKeepsTheCachedNumberWhenTheReadFails() {
+        var answers: [CGWindowID?] = [4242, nil]
+        let gateway = makeGateway(
+            windowNumberReader: { _ in answers.isEmpty ? nil : answers.removeFirst() },
+            windowServerNumbers: { [4242] })
+        let frames = CGRect(x: 10, y: 20, width: 200, height: 100)
+        let handle = gateway.registerTestWindow(
+            pid: 100, token: 7001, frames: FakeWindowFrames(frame: frames))
+        gateway.adoptTestWindow(
+            handle, token: 7001, frames: FakeWindowFrames(frame: frames))
+
+        gateway.adoptTestWindow(
+            handle, token: 7002, frames: FakeWindowFrames(frame: frames))
+
+        XCTAssertEqual(
+            gateway.windowServerListing(of: handle), true,
+            "the churned element kept the window's server id")
     }
 }

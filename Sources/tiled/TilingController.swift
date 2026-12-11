@@ -1228,7 +1228,14 @@ final class TilingController {
         let awake = uptime()
         for entry in dead {
             let first = register.deathClock(entry.id, seenAt: awake)
-            guard awake - first >= deathConfirmation else {
+            // A window the window server no longer lists is gone: that
+            // absence outranks the confirmation clock, exactly as it does
+            // for the destroy report (see `windowDestroyed`). Anything
+            // less conclusive waits out the interval.
+            guard
+                awake - first >= deathConfirmation
+                    || gateway.windowServerListing(of: entry.handle) == false
+            else {
                 dbg(
                     "prune win\(entry.id): dead handle sighted at \(timestamp), "
                         + "awaiting confirmation")
@@ -1901,9 +1908,9 @@ final class TilingController {
     /// Registers the gateway's change handler and feeds callbacks to the
     /// tracker. Element identity and dedupe live behind the seam; echo,
     /// edges, splitters, and coalescing live in the tracker. The
-    /// destruction handler releases the slot the moment the OS says the
-    /// element is gone, instead of waiting out the prune tick and its
-    /// confirmation window.
+    /// destruction handler releases the slot as soon as the OS says the
+    /// element is gone and the window server no longer lists the window,
+    /// instead of waiting out the prune tick and its confirmation window.
     private func observe(window id: WindowID) {
         guard let handle = handle(of: id) else { return }
         gateway.observe(
@@ -1922,23 +1929,38 @@ final class TilingController {
     /// The OS reported this window's element destroyed. That is not a
     /// probe failure — the element is gone — but element identity can
     /// churn while the window lives (display teardowns break it), so the
-    /// report accelerates the death check rather than replacing it: a
-    /// `.dead` verdict releases the slot on the spot, anything else
-    /// leaves the ordinary prune cadence in charge. Called on the main
-    /// thread by both adapters.
+    /// report is never the whole standard: the window server's own list
+    /// has to agree the window is gone before the slot frees on the spot
+    /// (a close removes it there; a teardown only moves it), and a
+    /// `.dead` verdict the server cannot corroborate waits out the
+    /// confirmation window. A live verdict leaves the ordinary prune
+    /// cadence in charge. Called on the main thread by both adapters.
     private func windowDestroyed(_ handle: WindowHandle) {
         guard let id = register.liveID(for: handle) else { return }
         guard gateway.liveness(of: handle) == .dead else {
             dbg("destroyed win\(id): still live by the death standard; prune cadence decides")
             return
         }
+        // The window server's own list settles this without a wait. A
+        // display teardown churns a live window's element and rescales its
+        // frame, which reads exactly like an absence in Accessibility, but
+        // the teardown only moves the window: the server still lists it. A
+        // close removes it from that list at once, so a window the server
+        // no longer lists is really gone and its slot frees on the spot
+        // instead of waiting out the confirmation below.
+        if gateway.windowServerListing(of: handle) == false {
+            dbg("destroyed win\(id): window server confirms the close; releasing slot now")
+            releaseDead(id: id, handle: handle)
+            return
+        }
+        // What is left is a dead reading only Accessibility agrees with.
         // One dead reading is not the death standard the prune path holds
-        // itself to. A display teardown churns a live window's element and
-        // rescales its frame, which reads exactly like an absence, and
-        // releasing on that report untangles the user's arrangement during
-        // the transition. The report still accelerates the check — it
-        // starts the clock instead of waiting for the next prune — and the
-        // release waits the same `deathConfirmation` the tick uses.
+        // itself to. The report still accelerates the check — it starts
+        // the clock instead of waiting for the next prune — and the
+        // release waits a confirmation window at least as long as
+        // `deathConfirmation` before it trusts the reading. The scheduler's
+        // delay is what buys the second observation: an interval shorter
+        // than the confirmation window would re-read the same instant.
         let first = register.deathClock(id, seenAt: uptime())
         guard uptime() - first >= deathConfirmation else {
             dbg("destroyed win\(id): dead handle sighted, awaiting confirmation")

@@ -116,8 +116,8 @@
  [
   "TilingController.swift",
   "death needs 63s+ of dead probes to confirm",
-  "guard awake - first >= deathConfirmation else {",
-  "guard awake - first >= deathConfirmation + 60 else {"
+  "                awake - first >= deathConfirmation\n                    || gateway.windowServerListing(of: entry.handle) == false",
+  "                awake - first >= deathConfirmation + 60\n                    || gateway.windowServerListing(of: entry.handle) == false"
  ],
  [
   "TilingSpace.swift",
@@ -1324,5 +1324,41 @@
   "the timing window swallows slow second clicks (two single clicks expand)",
   "static let titleBarDoubleClickMaxInterval: TimeInterval = 0.2",
   "static let titleBarDoubleClickMaxInterval: TimeInterval = 100000"
+ ],
+ [
+  "TilingController.swift",
+  "an unanswerable window-server reading treated as a close (a live window freed on a maybe)",
+  "        if gateway.windowServerListing(of: handle) == false {",
+  "        if gateway.windowServerListing(of: handle) != true {"
+ ],
+ [
+  "TilingController.swift",
+  "a window-server-confirmed close still waits out the confirmation (a closed window's cells stay empty for seconds)",
+  "        if gateway.windowServerListing(of: handle) == false {",
+  "        if false {"
+ ],
+ [
+  "TilingController.swift",
+  "the prune ignores the window server (a corroborated absence needs a second tick)",
+  "                awake - first >= deathConfirmation\n                    || gateway.windowServerListing(of: entry.handle) == false",
+  "                awake - first >= deathConfirmation"
+ ],
+ [
+  "LiveWindowGateway.swift",
+  "a churned element drops the cached window number (the death check loses its oracle on every identity churn)",
+  "        if let number = windowNumberReader(element) {\n            binding.windowNumber = number\n        }",
+  "        binding.windowNumber = windowNumberReader(element)"
+ ],
+ [
+  "LiveWindowGateway.swift",
+  "a failed window-server read confirmed as absence (a live window's slot freed on a maybe)",
+  "        guard let listed = windowServerNumbers() else { return nil }\n        return listed.contains(number)",
+  "        guard let listed = windowServerNumbers() else { return false }\n        return listed.contains(number)"
+ ],
+ [
+  "LiveWindowGateway.swift",
+  "a window-server absence never confirms (every close waits out the confirmation)",
+  "        return listed.contains(number)",
+  "        return true"
  ]
 ]

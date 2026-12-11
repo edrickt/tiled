@@ -6,6 +6,17 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- Closing a tiled window reflows its neighbour at once. The close released
+  the slot only after the death confirmation window had run (3.5 seconds of
+  an empty cell before the neighbour grew into it), because Accessibility
+  can report a live window dead during a display teardown. The window
+  server's own window list never lies about that: a teardown relocates the
+  window, a close removes it. A close the server confirms now frees its
+  slot on the destroy report, and the confirmation window covers only the
+  readings the server cannot corroborate.
+
 ## [1.7.2] - 2026-12-10
 
 ### Fixed

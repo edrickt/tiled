@@ -872,24 +872,53 @@ final class ControllerBulkOperationTests: XCTestCase {
         XCTAssertEqual(canvas.state.tiledWindows.count, 1, "a maybe never untiles")
     }
 
-    func testDestroyedReportWaitsOutTheDeathConfirmationBeforeReleasing() {
-        // A display teardown churns a live window's element and rescales
-        // its frame: one liveness read is exactly the reading the prune
-        // path refuses to trust. The report starts the death clock and the
-        // slot is released only once the confirmation window has run.
+    func testWindowServerConfirmedCloseReleasesTheSlotOnTheReport() {
+        // A close is the one death reading the window server settles on
+        // the spot: the window leaves the server's list at once, so the
+        // freed cells reflow to the survivor with no confirmation wait.
+        // `kill` marks the window gone from both oracles, the reading a
+        // real close produces.
         var awake: TimeInterval = 100
         harness = ControllerHarness(
             screens: [Self.screen], deathConfirmation: 3, uptime: { awake })
         let handle = harness.addFocusedWindow()
         controller.handle(slot: .topLeft)
         let id = controller.registeredID(for: handle)!
+        // Tiling the window armed its own convergence check; only a
+        // schedule made after this point could be the death confirmation.
+        let firesBefore = harness.verifyFires.count
 
         gateway.kill(handle)
         gateway.simulateDestroyed(handle)
 
+        XCTAssertTrue(
+            canvas.state.occupants.isEmpty,
+            "a corroborated close releases the slot without waiting")
+        XCTAssertNil(controller.registeredID(for: handle), "the record was released")
+        XCTAssertFalse(controller.hasPendingDeath(id), "nothing was left pending")
+        XCTAssertEqual(
+            harness.verifyFires.count, firesBefore,
+            "the release schedules no death confirmation")
+    }
+
+    func testDisplayTeardownReportStillWaitsForTheConfirmationWindow() {
+        // The report that is not a close: a display teardown churns a live
+        // window's element, so Accessibility reads dead while the window
+        // server still lists the window. The slot must survive until the
+        // confirmation probe reads dead too.
+        var awake: TimeInterval = 100
+        harness = ControllerHarness(
+            screens: [Self.screen], deathConfirmation: 3, uptime: { awake })
+        let handle = harness.addFocusedWindow()
+        controller.handle(slot: .topLeft)
+        let id = controller.registeredID(for: handle)!
+        gateway.probeDead.insert(handle)
+
+        gateway.simulateDestroyed(handle)
+
         XCTAssertEqual(
             canvas.state.tiledWindows.count, 1,
-            "a single dead report does not release the slot")
+            "a report the window server does not corroborate keeps the slot")
         XCTAssertTrue(controller.hasPendingDeath(id), "the report started the clock")
 
         awake += 3
@@ -897,7 +926,50 @@ final class ControllerBulkOperationTests: XCTestCase {
 
         XCTAssertTrue(
             canvas.state.occupants.isEmpty,
-            "the confirmation releases a window that is really gone")
+            "a window still dead at confirmation releases its slot")
+    }
+
+    func testReportWithoutAWindowServerIdentityWaitsForTheConfirmation() {
+        // An app that does not answer the window-number attribute gives
+        // Tiled no window-server identity for the window. Nil is no
+        // answer, never absence, so the confirmation window decides.
+        var awake: TimeInterval = 100
+        harness = ControllerHarness(
+            screens: [Self.screen], deathConfirmation: 3, uptime: { awake })
+        let handle = harness.addFocusedWindow()
+        controller.handle(slot: .topLeft)
+        let id = controller.registeredID(for: handle)!
+        gateway.kill(handle)
+        gateway.windowServerUnknown.insert(handle)
+
+        gateway.simulateDestroyed(handle)
+
+        XCTAssertEqual(
+            canvas.state.tiledWindows.count, 1,
+            "an unanswerable window-server read is not an absence")
+        XCTAssertTrue(controller.hasPendingDeath(id))
+
+        awake += 3
+        harness.verifyFires.last?()
+
+        XCTAssertTrue(canvas.state.occupants.isEmpty, "the confirmation releases it")
+    }
+
+    func testPruneReleasesAClosedWindowOnItsFirstDeadReading() {
+        // The prune path reads the same oracle: a window the window server
+        // no longer lists does not need a second tick to confirm it.
+        var awake: TimeInterval = 100
+        harness = ControllerHarness(
+            screens: [Self.screen], deathConfirmation: 3, uptime: { awake })
+        let handle = harness.addFocusedWindow()
+        controller.handle(slot: .topLeft)
+
+        gateway.kill(handle)
+        controller.pruneDeadWindows()
+
+        XCTAssertTrue(
+            canvas.state.occupants.isEmpty,
+            "a corroborated absence releases the slot on the first tick")
     }
 
     func testDestroyedReportKeepsTheSlotWhenTheWindowAnswersAtConfirmation() {

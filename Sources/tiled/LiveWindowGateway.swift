@@ -261,6 +261,13 @@ final class LiveWindowGateway: WindowGateway {
         /// confirmation matches against, refreshed by every frame read and
         /// by a successful liveness probe.
         var lastFrame: CGRect? = nil
+        /// The window server's own id for this window (the private
+        /// `AXWindowNumber` attribute, which is the `CGWindowID` the server
+        /// lists). Read once per element adoption: at death time the element
+        /// is already gone, so the id has to be cached. Nil when the app
+        /// does not answer the attribute, which costs the handle fast
+        /// confirmation and nothing else.
+        var windowNumber: CGWindowID? = nil
     }
 
     /// The one registration per live handle.
@@ -411,6 +418,17 @@ final class LiveWindowGateway: WindowGateway {
     /// close-while-running prune runs without an Accessibility grant;
     /// production reads AX.
     private let windowList: (pid_t) -> [AXUIElement]?
+    /// The window server's id for one element (its `CGWindowID`), read
+    /// from the private but stable `AXWindowNumber` attribute. Injected so
+    /// the adoption that caches it is testable without an Accessibility
+    /// grant; production reads AX. Takes the element as an optional so a
+    /// scripted test window (no element) can still be given an id.
+    private let windowNumberReader: (AXUIElement?) -> CGWindowID?
+    /// The window server's own window list, as the ids it knows windows
+    /// by: the death oracle a display teardown cannot fake. Injected so
+    /// the corroboration is testable without a live window server;
+    /// production reads CoreGraphics.
+    private let windowServerNumbers: () -> Set<CGWindowID>?
     /// The title-bar tap factory. Injected so the wiring tests never arm a
     /// real session event tap (which would consume the test machine's
     /// clicks); production creates the tap at session level.
@@ -456,6 +474,12 @@ final class LiveWindowGateway: WindowGateway {
         windowList: @escaping (pid_t) -> [AXUIElement]? = {
             LiveWindowGateway.appWindowList(pid: $0)
         },
+        windowNumberReader: @escaping (AXUIElement?) -> CGWindowID? = {
+            LiveWindowGateway.windowNumber(of: $0)
+        },
+        windowServerNumbers: @escaping () -> Set<CGWindowID>? = {
+            LiveWindowGateway.listedWindowNumbers()
+        },
         titleBarTapFactory: @escaping (
             CGEventTapCallBack, CGEventMask, UnsafeMutableRawPointer?
         ) -> CFMachPort? = {
@@ -475,6 +499,8 @@ final class LiveWindowGateway: WindowGateway {
         self.runningProcessIDs = runningProcessIDs
         self.ownProcessID = ownProcessID
         self.windowList = windowList
+        self.windowNumberReader = windowNumberReader
+        self.windowServerNumbers = windowServerNumbers
         self.titleBarTapFactory = titleBarTapFactory
         self.scheduleRetry = scheduleRetry
         self.trustProbe = trustProbe
@@ -848,6 +874,21 @@ final class LiveWindowGateway: WindowGateway {
         // the controller confirms and forgets the window, which is when
         // `release` runs and the slot actually frees.
         return pass.verdict
+    }
+
+    /// One window's presence in the window server's own list, which is
+    /// outside Accessibility and therefore outside every reading a display
+    /// teardown corrupts. A teardown relocates and rescales a live window's
+    /// element, so the app's window list can stop matching it, but the
+    /// window itself stays in the server's list; a close removes it there
+    /// at once. That is what makes an absence read here conclusive without
+    /// waiting out the confirmation window. The listing is read fresh per
+    /// call: the question is about now, and a close is rare enough that
+    /// one server read per death report costs nothing.
+    func windowServerListing(of handle: WindowHandle) -> Bool? {
+        guard let number = bindings[handle]?.windowNumber else { return nil }
+        guard let listed = windowServerNumbers() else { return nil }
+        return listed.contains(number)
     }
 
     /// Raw answers for one window's liveness observation, gathered by the
@@ -2435,6 +2476,15 @@ final class LiveWindowGateway: WindowGateway {
             binding.element = element
             Self.applyMessagingTimeout(element)
         }
+        // Cache the window server's id for this window while the element
+        // still answers it: the death check's one conclusive reading is
+        // "the server no longer lists this window", and at death time the
+        // element is already gone. A churned identity keeps its id (the
+        // window outlives its element), so an unreadable attribute must
+        // not scratch the id an earlier adoption read.
+        if let number = windowNumberReader(element) {
+            binding.windowNumber = number
+        }
         binding.token = token
         binding.frames = frames
         if let oldKey, oldKey != token {
@@ -2705,6 +2755,41 @@ final class LiveWindowGateway: WindowGateway {
         return .unknown
     }
 
+    /// The window server's whole window list, as the ids it knows windows
+    /// by. `.optionAll` includes the windows the user cannot see right now
+    /// (another Space, minimized, an app hidden with `⌘H`), which is what
+    /// makes absence here mean gone rather than merely offscreen. Nil when
+    /// the server will not answer, which is never taken as absence.
+    static func listedWindowNumbers() -> Set<CGWindowID>? {
+        guard
+            let list = CGWindowListCopyWindowInfo([.optionAll], kCGNullWindowID)
+                as? [[String: Any]]
+        else { return nil }
+        var numbers = Set<CGWindowID>(minimumCapacity: list.count)
+        for window in list {
+            guard let number = window[kCGWindowNumber as String] as? NSNumber
+            else { continue }
+            numbers.insert(CGWindowID(truncating: number))
+        }
+        return numbers
+    }
+
+    /// The private but stable window-number attribute: the `CGWindowID`
+    /// the window server lists the window under. It is the only way to
+    /// tie a window handle to that list, and an unreadable attribute only
+    /// costs the handle fast death confirmation. Read at adoption, while
+    /// the element still answers: at death time it is already gone.
+    static func windowNumber(of element: AXUIElement?) -> CGWindowID? {
+        guard let element else { return nil }
+        var value: CFTypeRef?
+        guard
+            AXUIElementCopyAttributeValue(
+                element, windowNumberAttribute as CFString, &value) == .success,
+            let number = value as? NSNumber
+        else { return nil }
+        return CGWindowID(truncating: number)
+    }
+
     /// Whether `pid` still exists. `NSRunningApplication` knows every
     /// live process that can own a window; the `kill(pid, 0)` probe
     /// covers the rest, and its errno separates "gone" (ESRCH) from
@@ -2934,6 +3019,11 @@ final class LiveWindowGateway: WindowGateway {
 
     private static let positionAttribute = kAXPositionAttribute
     private static let sizeAttribute = kAXSizeAttribute
+    /// The private attribute naming the window server's own id for the
+    /// window (`CGWindowID`). Undocumented but stable for a decade, and
+    /// resolved by read rather than by symbol, so a future OS that drops
+    /// it degrades to the timed death confirmation.
+    private static let windowNumberAttribute = "AXWindowNumber"
     private static let pointType = AXValueType(rawValue: kAXValueCGPointType)!
     private static let sizeType = AXValueType(rawValue: kAXValueCGSizeType)!
 
