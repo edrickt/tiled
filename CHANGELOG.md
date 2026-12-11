@@ -6,6 +6,18 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.7.2] - 2026-12-10
+
+### Fixed
+
+- The window gap is the same on every side of a tile. A gapped canvas used
+  to inset each side by half the gap, so two neighbours sat one whole gap
+  apart while a tile beside the screen's edge kept only half of it: the
+  outer strip was half the inner one. The gap setting now names the empty
+  strip itself, so neighbours keep one gap between them and a tile at the
+  screen's edge keeps that same gap from it. Tiles already on screen move
+  to the new inset as you step the value, and no splitter moves.
+
 ## [1.7.1] - 2026-12-10
 
 ### Changed
