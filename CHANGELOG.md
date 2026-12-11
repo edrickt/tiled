@@ -6,6 +6,8 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.7.3] - 2026-12-10
+
 ### Fixed
 
 - Closing a tiled window reflows its neighbour at once. The close released
