@@ -60,9 +60,11 @@ struct TilingSpace {
     /// is. Never resolved from a window's own frame.
     var visibleFrame: CGRect = .zero
     /// The empty space between this canvas's tiles, in points. Every slot
-    /// rect is inset by half of it on each side, so two neighbours sit
-    /// `windowGap` apart and the outermost tiles keep half of it from the
-    /// visible frame (see `rect(for:)`). The coordinator stamps it from the
+    /// rect keeps the same strip on every side: half of it towards the
+    /// splitter it shares with a neighbour, so two neighbours sit
+    /// `windowGap` apart, and the whole of it towards the visible frame, so
+    /// a tile beside the screen is exactly as far from it as it is from its
+    /// neighbour (see `rect(for:)`). The coordinator stamps it from the
     /// Features setting at the canvas funnel, so a changed gap reaches the
     /// next reassert without a restart; the canvas only stores and reads it.
     /// Not a splitter: the gap never moves a stored fraction, which is why

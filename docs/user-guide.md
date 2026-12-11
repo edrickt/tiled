@@ -286,7 +286,8 @@ an inset still owns the splitter, so the space between the tiles stays the
 width the gap names.) Dragging an edge that coincides with the screen edge
 itself (the top edge of a right two-thirds window, say) moves no
 splitter. Screen edges are fixed, and the edge snaps back to the
-screen edge when you release: the drag is free while the button is
+screen edge when you release (one window gap inside it when a gap is
+set): the drag is free while the button is
 down, and the mouse-up re-assert pulls the edge home. A corner that
 mixes a screen edge with a real splitter (the top-left corner of a
 two-thirds window) resizes the splitter live as usual and keeps the
@@ -323,9 +324,10 @@ already on screen keeps its stored layout.
   Leftmost.
 - **Default layout.** Quarters (default) or Sixths for new canvases and the
   next launch. Canvases already on screen keep theirs.
-- **Window gap.** How many points of gap each tiled window keeps on every
-  side, 0–24 (0, the default, leaves the tiles flush). Two neighbours end up
-  one gap apart and the screen's edges half a gap. Tiles already on screen
+- **Window gap.** How many points of empty space each tiled window keeps on
+  every side, 0–24 (0, the default, leaves the tiles flush). The strip is
+  the same around a tile: two neighbours end up one gap apart, and a tile
+  beside the screen sits one gap from it. Tiles already on screen
   move as you step the value, and no splitter moves: the gap is drawn around
   them, so a window you resized keeps its size. Expanded windows still cover
   the screen edge to edge.

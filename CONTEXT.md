@@ -46,7 +46,7 @@ An atomic unit of the shared 4×2 refinement both layouts are built from; overla
 _Avoid_: sub-tile, block
 
 **Splitter**:
-A movable divider between tiles whose fraction the drag-resize loop updates, while shared-edge resizing is enabled; screen edges are fixed, not splitters. Off commits no fraction and the mouse-up reassert puts every tile back under the stored splits, while Reset Splitters still works. Dragging an edge that sits on a screen edge moves no splitter, yet the mouse-up still reasserts: the screen edge snaps back to the visible frame — free mid-drag, snapped back on release, half a window gap inside that frame when a gap is set.
+A movable divider between tiles whose fraction the drag-resize loop updates, while shared-edge resizing is enabled; screen edges are fixed, not splitters. Off commits no fraction and the mouse-up reassert puts every tile back under the stored splits, while Reset Splitters still works. Dragging an edge that sits on a screen edge moves no splitter, yet the mouse-up still reasserts: the screen edge snaps back to the visible frame — free mid-drag, snapped back on release, one window gap inside that frame when a gap is set.
 _Avoid_: divider, separator, boundary (the code name is GridBoundary)
 
 **Visible frame**:
@@ -55,8 +55,8 @@ _Avoid_: screen bounds, monitor frame, working area (one step of the screen-reso
 _Code_: `TilingSpace.visibleFrame` (replaces the per-window `Context.boundsOf`)
 
 **Window gap**:
-The empty space a canvas keeps between its tiles, in points, set in Settings → Features → Window gap (0–24; 0 is the default and leaves the tiles flush). Every slot rect is inset by half the gap on each side, so two neighbours sit one whole gap apart and the outermost tiles keep half a gap from the visible frame. The gap is drawn *around* the splitters and never moves one: a stored fraction still names the same line, and a window's edge sits exactly half a gap inside it — an offset the live drag commit and the reassert's achieved-edge reconcile undo before they read a splitter, so a gapped drag cannot creep the grid. The gap is canvas geometry like the visible frame, so changing it re-derives every canvas at once and a hidden canvas takes it on the swipe back. An expanded window covers the visible frame with no gap, and an untiled window keeps its ungapped quarter-sized floating frame.
-_Avoid_: margin, padding, spacing, border (the outer inset is half the gap, not a second setting)
+The empty space a canvas keeps around its tiles, in points, set in Settings → Features → Window gap (0–24; 0 is the default and leaves the tiles flush). Every slot rect keeps the same strip on every side of the tile: half the gap towards a splitter it shares with a neighbour, so two neighbours sit one whole gap apart, and the whole gap towards the visible frame, so a tile beside the screen is exactly as far from it as it is from its neighbour. The gap is drawn *around* the splitters and never moves one: a stored fraction still names the same line, and a splitter-riding window's edge sits exactly half a gap inside it — an offset the live drag commit and the reassert's achieved-edge reconcile undo before they read a splitter, so a gapped drag cannot creep the grid. A screen edge has no splitter to invert, so it keeps the wider inset. The gap is canvas geometry like the visible frame, so changing it re-derives every canvas at once and a hidden canvas takes it on the swipe back. An expanded window covers the visible frame with no gap, and an untiled window keeps its ungapped quarter-sized floating frame.
+_Avoid_: margin, padding, spacing, border (the gap is one setting drawn per side, not a second one)
 _Code_: `TilingSpace.windowGap` (stamped at the canvas funnel from `FeaturePolicy.windowGap`), `GridLayout.rect(for:in:gap:)`, `GridLayout.update(edge:of:toPosition:in:occupants:gap:)`
 
 **Reassert**:

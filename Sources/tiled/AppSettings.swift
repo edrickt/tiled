@@ -100,8 +100,10 @@ final class AppSettings {
     }
 
     /// How much empty space separates tiled windows, in points. Every tile
-    /// is inset by half of it on each side, so two neighbours sit `gap`
-    /// apart and the tile nearest a screen edge keeps `gap / 2` from it.
+    /// keeps the same `gap` on every side: half of it towards the splitter
+    /// it shares with a neighbour, so the two of them sit `gap` apart, and
+    /// the whole of it towards a screen edge, so a tile beside the screen
+    /// is exactly as far from it as it is from its neighbour.
     /// Zero keeps the tiles flush, which is what Tiled shipped before the
     /// setting existed. A value outside the supported range, or one that is
     /// not a number at all, reads as no gap rather than a rect nothing can

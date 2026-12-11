@@ -2,12 +2,13 @@ import CoreGraphics
 import XCTest
 @testable import tiled
 
-/// The window gap: a configurable margin drawn *around* the splitters, so
-/// two neighbouring tiles sit one gap apart and the outermost tiles keep
-/// half a gap from the visible frame.
+/// The window gap: a configurable strip of empty space drawn *around* the
+/// splitters, so two neighbouring tiles sit one gap apart and a tile beside a
+/// screen edge keeps that same gap, leaving the empty space around a tile
+/// equal on every side.
 ///
-/// The geometry is pinned as values first (half a gap per side, one gap
-/// between neighbours, a flush canvas unchanged) and then against the two
+/// The geometry is pinned as values first (the same strip on every side, one
+/// gap between neighbours, a flush canvas unchanged) and then against the two
 /// things a gap can silently break: the live splitter commit and the
 /// reassert's achieved-edge reconcile. Both read a *window's* edge and need
 /// the splitter *line* behind it, half a gap further out; reading the edge
@@ -17,9 +18,10 @@ final class WindowGapTests: XCTestCase {
 
     // MARK: Rect derivation
 
-    /// A gap of 10 insets every edge by 5: the quads of a 1600x1200 frame
-    /// are 790x590 each, 5pt in from the frame and 10pt from each other.
-    func testAGapInsetsEveryEdgeByHalfSoNeighboursSitOneGapApart() {
+    /// A gap of 10 keeps the same strip on every side: the quads of a
+    /// 1600x1200 frame are 785x585 each, 10pt in from the frame and 10pt
+    /// from each other.
+    func testAGapDrawsTheSameStripOnEverySideOfATile() {
         let grid = GridLayout()
 
         let topLeft = grid.rect(for: .topLeft, in: bounds, gap: 10)
@@ -28,11 +30,11 @@ final class WindowGapTests: XCTestCase {
         let bottomRight = grid.rect(for: .bottomRight, in: bounds, gap: 10)
 
         XCTAssertEqual(
-            topLeft, CGRect(x: 5, y: 605, width: 790, height: 590),
-            "the top-left quad keeps half a gap on both of its inner sides")
-        XCTAssertEqual(topRight, CGRect(x: 805, y: 605, width: 790, height: 590))
-        XCTAssertEqual(bottomLeft, CGRect(x: 5, y: 5, width: 790, height: 590))
-        XCTAssertEqual(bottomRight, CGRect(x: 805, y: 5, width: 790, height: 590))
+            topLeft, CGRect(x: 10, y: 605, width: 785, height: 585),
+            "the top-left quad keeps a whole gap from the screen and half from each splitter")
+        XCTAssertEqual(topRight, CGRect(x: 805, y: 605, width: 785, height: 585))
+        XCTAssertEqual(bottomLeft, CGRect(x: 10, y: 10, width: 785, height: 585))
+        XCTAssertEqual(bottomRight, CGRect(x: 805, y: 10, width: 785, height: 585))
 
         XCTAssertEqual(
             topRight.minX - topLeft.maxX, 10,
@@ -42,10 +44,10 @@ final class WindowGapTests: XCTestCase {
             "the row splitter carries the same one-gap separation")
     }
 
-    /// The screen edges take half a gap, matching the half each tile keeps
-    /// on the inner side: the outermost margin and the inter-window gap
-    /// read as one consistent spacing.
-    func testTheOutermostTilesKeepHalfAGapFromTheVisibleFrame() {
+    /// The screen edges take the whole gap, so a tile beside the screen is
+    /// exactly as far from it as it is from its neighbour: the empty space
+    /// around a tile reads the same on every side.
+    func testTheOutermostTilesKeepTheSameGapAsTheirNeighboursDo() {
         let grid = GridLayout()
         let gap: CGFloat = 16
 
@@ -53,10 +55,18 @@ final class WindowGapTests: XCTestCase {
         let topRight = grid.rect(for: .topRight, in: bounds, gap: gap)
         let bottomLeft = grid.rect(for: .bottomLeft, in: bounds, gap: gap)
 
-        XCTAssertEqual(topLeft.minX, bounds.minX + gap / 2)
-        XCTAssertEqual(topLeft.maxY, bounds.maxY - gap / 2)
-        XCTAssertEqual(topRight.maxX, bounds.maxX - gap / 2)
-        XCTAssertEqual(bottomLeft.minY, bounds.minY + gap / 2)
+        XCTAssertEqual(topLeft.minX, bounds.minX + gap)
+        XCTAssertEqual(topLeft.maxY, bounds.maxY - gap)
+        XCTAssertEqual(topRight.maxX, bounds.maxX - gap)
+        XCTAssertEqual(bottomLeft.minY, bounds.minY + gap)
+
+        let betweenNeighbours = topRight.minX - topLeft.maxX
+        XCTAssertEqual(
+            topLeft.minX - bounds.minX, betweenNeighbours,
+            "the screen-edge strip is the strip two neighbours leave")
+        XCTAssertEqual(
+            bounds.maxY - topLeft.maxY, betweenNeighbours,
+            "the same holds on the other edges")
     }
 
     /// Zero is the shipped geometry: every rect of both layouts is exactly
@@ -92,7 +102,7 @@ final class WindowGapTests: XCTestCase {
 
         let quad = GridLayout().rect(for: .topLeft, in: tiny, gap: 60)
 
-        XCTAssertEqual(quad.width, 0, "a 50pt tile cannot hold 30pt of inset per side")
+        XCTAssertEqual(quad.width, 0, "a 50pt tile cannot hold a gap of inset per side")
         XCTAssertEqual(quad.height, 0)
         XCTAssertTrue(quad.minX.isFinite && quad.minY.isFinite)
     }
@@ -158,7 +168,7 @@ final class WindowGapTests: XCTestCase {
     // MARK: The canvas
 
     /// The gap reaches the screen: a reassert writes every tiled window's
-    /// gapped rect, half a gap in from the frame and one gap from its
+    /// gapped rect, a whole gap in from the frame and one gap from its
     /// neighbour.
     func testReassertWritesTheGappedRectsForEveryTiledWindow() {
         let harness = TilingSpaceHarness()
@@ -173,8 +183,8 @@ final class WindowGapTests: XCTestCase {
         XCTAssertEqual(harness.frame(of: a), harness.rect(.topLeft))
         XCTAssertEqual(harness.frame(of: b), harness.rect(.bottomRight))
         XCTAssertEqual(
-            harness.rect(.topLeft).minX, harness.bounds.minX + 6,
-            "the tile keeps half the gap from the visible frame")
+            harness.rect(.topLeft).minX, harness.bounds.minX + 12,
+            "the tile keeps a whole gap from the visible frame")
         XCTAssertEqual(
             harness.rect(.topRight).minX - harness.rect(.topLeft).maxX, 12,
             "the two columns sit one full gap apart")
@@ -245,8 +255,11 @@ final class WindowGapTests: XCTestCase {
 
         XCTAssertEqual(
             harness.canvas.rect(for: .topLeft),
-            CGRect(x: 6, y: 506, width: 788, height: 488),
+            CGRect(x: 12, y: 506, width: 782, height: 482),
             "the canvas holds the new gap")
+        XCTAssertEqual(
+            harness.canvas.rect(for: .topLeft).minX, 12,
+            "a whole gap in from the screen edge")
         XCTAssertEqual(
             harness.gateway.frame(of: handle),
             harness.canvas.rect(for: .topLeft),

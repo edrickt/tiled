@@ -351,10 +351,10 @@ final class DragTrackerTests: XCTestCase {
     /// it every gapped drag would store a fraction half a gap short and
     /// the tiles would creep towards each other as the gap grew.
     func testAGappedEdgeCommitsTheSplitterBehindItsInset() {
-        windowGap = 20 // half a gap: 10 points on every side
-        // The left third on a gapped canvas: 10pt in from the screen's
+        windowGap = 20 // half a gap: 10 points towards a splitter, 20 to a screen edge
+        // The left third on a gapped canvas: 20pt in from the screen's
         // left edge, and its right edge 10pt short of the 1/3 splitter.
-        let leftThird = CGRect(x: 10, y: 10, width: 1000.0 / 3.0 - 20, height: 780)
+        let leftThird = CGRect(x: 20, y: 20, width: 1000.0 / 3.0 - 30, height: 760)
         tile(1, .sixthLeft, frame: leftThird)
         XCTAssertEqual(
             leftThird.maxX + 10, 1000.0 / 3.0, accuracy: 0.5,
@@ -364,7 +364,7 @@ final class DragTrackerTests: XCTestCase {
         // 400 + half the gap = 410, so the stored fraction is 0.41, not
         // the window's own 0.4.
         drag(1, from: leftThird,
-             to: CGRect(x: 10, y: 10, width: 390, height: 780), tracker: tracker)
+             to: CGRect(x: 20, y: 20, width: 380, height: 760), tracker: tracker)
 
         XCTAssertEqual(
             grid().sixthsLeftSplit, 0.41, accuracy: 0.001,

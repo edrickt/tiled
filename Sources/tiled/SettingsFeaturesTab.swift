@@ -139,9 +139,10 @@ final class FeaturesTab: NSObject {
         stack.addArrangedSubview(
             stepperRow("Window gap", stepper: windowGapStepper, value: windowGapValueLabel))
         stack.addArrangedSubview(hint(
-            "The gap between tiled windows. Each tile keeps half of it on every side, so "
-                + "neighbours sit one gap apart and the screen's edges keep half. "
-                + "0 (the default) leaves the tiles flush. Tiles on screen move as you step."))
+            "The gap between tiled windows. Each tile keeps half of it from a neighbour "
+                + "and all of it from the screen's edge, so the empty space around a tile "
+                + "is the same on every side. 0 (the default) leaves the tiles flush. "
+                + "Tiles on screen move as you step."))
 
         reflowCheckbox = checkbox(
             "Grow a neighbouring window into freed space",

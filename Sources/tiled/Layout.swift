@@ -427,9 +427,10 @@ struct GridLayout: Equatable {
 
     /// Moves the splitter this slot's `edge` rides to `position`, applying
     /// the two-thirds symmetry that edge implies. `position` is the
-    /// window's own edge, so the tile gap is undone first: a gapped edge
-    /// sits half a gap inside the line it rides, and reading it as the line
-    /// would drift the splitter half a gap per gesture. The one entry point
+    /// window's own edge, so the tile gap is undone first: a gapped
+    /// splitter-riding edge sits half a gap inside the line it rides, and
+    /// reading it as the line would drift the splitter half a gap per
+    /// gesture. The one entry point
     /// for every resize path (the live drag loop, the reassert's reconcile
     /// and the achieved-edge readback), so all three resolve a splitter, its
     /// gap inset, and its hidden one-thirds splitter the same way.
@@ -591,16 +592,19 @@ struct GridLayout: Equatable {
 
     /// Rect for `slot` within `bounds` (AppKit coordinates, y grows upward):
     /// the product of the slot's column and row span boundary lines, inset
-    /// by half of `gap` on every side.
+    /// so the empty strip on every side of the tile is `gap` wide: half of
+    /// it towards a neighbouring tile, the whole of it towards a screen
+    /// edge.
     ///
-    /// The gap is drawn *around* the splitter lines, never by moving them:
-    /// two neighbouring tiles sit `gap` apart (half from each) and the
-    /// outermost tiles keep `gap / 2` from the visible frame, so a gapped
-    /// canvas needs no special case for screen edges and no stored fraction
-    /// changes when the gap does. Every edge stays exactly half a gap from
-    /// the line it rides, which is what makes the inset invertible: a drag
-    /// or an app's achieved frame maps back to the fraction it started from
-    /// (see `linePosition(for:at:gap:)`).
+    /// The gap is drawn *around* the splitter lines, never by moving them,
+    /// so no stored fraction changes when the gap does. A splitter-riding
+    /// edge keeps exactly half a gap from its line, which is what makes the
+    /// inset invertible: a drag or an app's achieved frame maps back to the
+    /// fraction it started from (see `linePosition(for:at:gap:)`). A screen
+    /// edge has no splitter and no inverse, so it keeps the whole gap
+    /// instead — the space around a tile reads the same on every side, and
+    /// a tile beside the screen is exactly as far from it as it is from its
+    /// neighbour.
     ///
     /// A gap wider than the tile collapses it to no extent rather than
     /// inverting the rect; a negative or non-finite gap is no gap.
@@ -612,28 +616,45 @@ struct GridLayout: Equatable {
             g.rows.lowerBound, columns: g.columns, in: g.layout, bounds: bounds)
         let yBottom = horizontalLinePosition(
             g.rows.upperBound, columns: g.columns, in: g.layout, bounds: bounds)
-        let inset = Self.halfGap(gap)
+        let half = Self.halfGap(gap)
+        let edge = Self.edgeGap(gap)
+        // Refinement column 0/4 and row 0/2 are the visible frame's own
+        // edges; every other line is a splitter shared with a neighbour.
+        let left = g.columns.lowerBound == 0 ? edge : half
+        let right = g.columns.upperBound == 4 ? edge : half
+        let top = g.rows.lowerBound == 0 ? edge : half
+        let bottom = g.rows.upperBound == 2 ? edge : half
         return CGRect(
-            x: x0 + inset, y: yBottom + inset,
-            width: max(0, x1 - x0 - 2 * inset),
-            height: max(0, yTop - yBottom - 2 * inset))
+            x: x0 + left, y: yBottom + bottom,
+            width: max(0, x1 - x0 - left - right),
+            height: max(0, yTop - yBottom - top - bottom))
     }
 
-    /// Half of `gap`: how far each tile is inset from every splitter line
-    /// and from every screen edge, which is what leaves two neighbours
-    /// `gap` apart. A negative or non-finite gap derives no inset, so a
-    /// corrupt setting can never invert a rect.
-    private static func halfGap(_ gap: CGFloat) -> CGFloat {
+    /// The whole of `gap`: how far a tile is inset from a screen edge, which
+    /// is the same strip it leaves between itself and a neighbour. A
+    /// negative or non-finite gap derives no inset, so a corrupt setting
+    /// can never invert a rect.
+    private static func edgeGap(_ gap: CGFloat) -> CGFloat {
         guard gap.isFinite, gap > 0 else { return 0 }
-        return gap / 2
+        return gap
+    }
+
+    /// Half of `gap`: how far each tile is inset from the splitter line it
+    /// shares with a neighbour, which is what leaves two neighbours `gap`
+    /// apart. Built on `edgeGap`, so the same corrupt values derive no
+    /// inset.
+    private static func halfGap(_ gap: CGFloat) -> CGFloat {
+        edgeGap(gap) / 2
     }
 
     /// The splitter line a window's landed edge rides. `rect(for:in:gap:)`
-    /// insets every tile by half the gap, so the edge sits half a gap
-    /// towards the tile's own centre and the line is half a gap further
-    /// out: right of a right edge, above a top edge, left of a left edge,
-    /// below a bottom edge. The exact inverse of the inset, shared by every
-    /// resize path so none of them drifts a splitter by half a gap.
+    /// insets a splitter-riding edge by half the gap, so the edge sits half
+    /// a gap towards the tile's own centre and the line is half a gap
+    /// further out: right of a right edge, above a top edge, left of a left
+    /// edge, below a bottom edge. The exact inverse of that inset, shared
+    /// by every resize path so none of them drifts a splitter by half a gap.
+    /// A screen edge never reaches here (it has no splitter), so the wider
+    /// screen-edge inset needs no inverse.
     private static func linePosition(
         for edge: TileEdge, at position: CGFloat, gap: CGFloat
     ) -> CGFloat {
