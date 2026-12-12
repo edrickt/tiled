@@ -4,6 +4,55 @@ All notable changes to Tiled are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project
 uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.7.5] - 2026-12-12
+
+### Fixed
+
+- A refused restore no longer grows a neighbour over the window whose app
+  refused to move it. Untile, evict, and drag-out keep the slot or skipped
+  reflow that matches what is actually on screen.
+- A window claimed onto another canvas commits its new home only after the
+  placement stands. A refused request leaves the old canvas and its undo
+  history intact.
+- Late convergence checks now match the write they were armed for. An
+  expansion or repair cannot untile a window the user still sees tiled; a
+  swap or re-house narrates a silent ignore for the whole event instead of
+  discarding one side; a deferred landing narrates an ignored frame.
+- Expanded windows stay tracked: an app that resizes itself is refilled, and
+  a title-bar drag cannot move a window that is covering the layout.
+- Closing several tiled windows at once, or an app quitting, releases the
+  whole set in one reflow and one undo chapter instead of fragmenting it.
+- A window on a disconnected display answers honestly instead of deferring
+  forever. A deferred drag-out dropped on another display is reconciled on
+  that display's canvas.
+- An unnameable Mission Control Space read uses the display's last named
+  Space for a short grace period, then refuses to write an identified canvas
+  blind; the withheld fallback remains the safe target.
+- Withheld-Space canvases heal over transient notices and errors and over an
+  untouched default layout, while a real layout choice or splitter position
+  still blocks the heal.
+- Menu sections derive their layout from their rows; untagged rows are
+  listed once; the Switch Layout hint and the expand row no longer borrow
+  another display's canvas.
+- Stored shortcuts that cannot be registered as global hotkeys (no ⌃, ⌥, or
+  ⌘) or that belong to the system are refused on load, record, and restore;
+  the previous binding stays in place.
+- AX work is bounded: a successful liveness answer is cached briefly, the
+  action path probes only its own canvas, the probe budget stops one hung app
+  from stalling the sweep, and a successful probe reads the frame's position
+  once.
+- Smaller fixes: the status icon recovers after a hidden-icon launch, a held
+  pause no longer ends a drag, zero achieved frames normalize, an empty
+  splitter reset is a no-op, partial mirror narration stays truthful, and a
+  refused swap-collapse clears its error.
+
+### Changed
+
+- Changing Default layout now reaches canvases that are empty and have never
+  had a layout chosen. A canvas the user filled or switched keeps its layout.
+- The Features tab emits one `FeatureSettings` snapshot; the title-bar tap,
+  tile gap, and untouched-canvas default layout follow it immediately.
+
 ## [1.7.4] - 2026-12-11
 
 ### Fixed
