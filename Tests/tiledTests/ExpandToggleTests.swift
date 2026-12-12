@@ -68,6 +68,34 @@ final class ExpandToggleTests: XCTestCase {
         XCTAssertTrue(canvas.state.occupants.isEmpty, "expanding never tiles")
     }
 
+    func testAnExpandedAppsOwnResizeIsRefilledToTheScreen() {
+        // The expanded window is tracked now: an app that sizes itself
+        // while covering the screen must be re-filled, not left smaller
+        // while the canvas still calls it expanded.
+        let local = ControllerHarness(
+            screens: [Self.screen], deathConfirmation: 3,
+            isMouseDown: { false })
+        let handle = local.addFocusedWindow(
+            frame: CGRect(x: 100, y: 100, width: 800, height: 600))
+        local.controller.handle(slot: .topLeft)
+        local.controller.handleExpandToggle()
+        let expanded = local.gateway.frame(of: handle)!
+        // Deliver the expand write's echo so the tracker settles it; the
+        // app's own resize is a later, live change.
+        local.gateway.simulateChange(handle, to: expanded)
+        local.gateway.simulateChange(
+            handle, to: expanded.insetBy(dx: 60, dy: 60))
+
+        local.dragEndFires.last?()
+
+        XCTAssertEqual(
+            local.gateway.frame(of: handle), Self.screen.visibleFrame,
+            "the expanded window is re-filled to the canvas frame")
+        XCTAssertTrue(
+            local.canvas.isExpanded(local.controller.registeredID(for: handle)!),
+            "the canvas still calls it expanded")
+    }
+
     func testSecondPressRestoresPreviousFrame() {
         let original = CGRect(x: 100, y: 100, width: 800, height: 600)
         let handle = gateway.addWindow(frame: original)
@@ -365,6 +393,21 @@ final class ExpandToggleTests: XCTestCase {
         enabled = true
         live.controller.applyFeatures()
         XCTAssertTrue(live.gateway.titleBarDoubleClicksEnabled)
+    }
+
+    /// The snapshot the Features tab emits is the value applied, not a
+    /// re-read that could disagree if the store changed again.
+    func testApplyFeaturesUsesTheEmittedSnapshotForTheTitleBarTap() {
+        let live = ControllerHarness(
+            screens: [Self.screen], deathConfirmation: 3,
+            features: FeaturePolicy(titleBarDoubleClickExpand: { true }),
+            isMouseDown: { true })
+        XCTAssertTrue(live.gateway.titleBarDoubleClicksEnabled)
+
+        live.controller.applyFeatures(
+            FeatureSettings(titleBarDoubleClickExpand: false))
+
+        XCTAssertFalse(live.gateway.titleBarDoubleClicksEnabled)
     }
 
     // MARK: One full-size window

@@ -251,7 +251,7 @@ final class WindowGapTests: XCTestCase {
             "a flush canvas tiles edge to edge")
 
         gap = 12
-        harness.controller.applyFeatures()
+        harness.controller.applyFeatures(FeatureSettings(windowGap: 12))
 
         XCTAssertEqual(
             harness.canvas.rect(for: .topLeft),

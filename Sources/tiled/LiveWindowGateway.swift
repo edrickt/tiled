@@ -402,6 +402,13 @@ final class LiveWindowGateway: WindowGateway {
     /// The clock behind the cache lifetime. Injected so a test can age
     /// the cache without sleeping.
     private let now: () -> Date
+    /// Successful liveness answers for the current action turn. Short
+    /// enough that a window that dies between actions is re-probed on the
+    /// next prune, long enough to spare the prune and the action's own
+    /// resolution from repeating the same synchronous AX read.
+    static let aliveLivenessLifetime: TimeInterval = 1.0
+    private var livenessCache = LivenessCache(
+        lifetime: LiveWindowGateway.aliveLivenessLifetime)
     /// The workspace notification centre. The production default is
     /// NSWorkspace's; tests pass a private centre so constructing the
     /// adapter never subscribes to the running session.
@@ -450,6 +457,11 @@ final class LiveWindowGateway: WindowGateway {
     /// keeps one timer per pid; the attempts bound the whole sequence.
     private var creationRetryAttempts: [pid_t: Int] = [:]
     private var creationRetryPending: Set<pid_t> = []
+    /// Per-window observation retries. A transient AX refusal while an app
+    /// is busy must not silently cost that window its move/resize/destroy
+    /// notifications for the rest of the session.
+    private var observationRetryAttempts: [WindowHandle: Int] = [:]
+    private var observationRetryPending: Set<WindowHandle> = []
     /// Delays before each retry of a failed birth subscription: an app
     /// that is still launching usually answers within a few seconds.
     static let creationRetryDelays: [TimeInterval] = [0.25, 1.0, 3.0]
@@ -700,6 +712,8 @@ final class LiveWindowGateway: WindowGateway {
     /// it returns, so touching the memo there would be an overlapping
     /// access to the same value.
     private func release(_ handle: WindowHandle, invalidatingFocusMemo: Bool) {
+        observationRetryAttempts[handle] = nil
+        observationRetryPending.remove(handle)
         guard
             let binding = dropBinding(
                 handle, invalidatingFocusMemo: invalidatingFocusMemo)
@@ -738,6 +752,7 @@ final class LiveWindowGateway: WindowGateway {
         guard let binding = bindings.removeValue(forKey: handle) else {
             return nil
         }
+        livenessCache.forget(handle)
         if invalidatingFocusMemo { focusMemo.invalidate(handle) }
         if let key = binding.observedKey, tokenIndex[key] == handle {
             tokenIndex[key] = nil
@@ -786,6 +801,8 @@ final class LiveWindowGateway: WindowGateway {
         if pid == focusObserverPID { releaseFocusObserver() }
         let handles = Array(bindings.filter({ $0.value.pid == pid }).keys)
         for handle in handles {
+            observationRetryAttempts[handle] = nil
+            observationRetryPending.remove(handle)
             dropBinding(handle)
         }
         pruneObserver(for: pid)
@@ -804,7 +821,12 @@ final class LiveWindowGateway: WindowGateway {
 
     func liveness(of handle: WindowHandle) -> Liveness {
         guard let binding = bindings[handle], let element = binding.element else {
+            livenessCache.forget(handle)
             return .dead
+        }
+        let stamp = now()
+        if livenessCache.isAlive(handle, at: stamp) {
+            return .alive
         }
         let pid = binding.pid
         var value: CFTypeRef?
@@ -814,8 +836,10 @@ final class LiveWindowGateway: WindowGateway {
         // one chance to catch up with a window nothing else re-reads (move
         // notifications can fail to register, and a user drag or a sleep
         // rescale then moves it): the baseline must not keep the frame the
-        // window left behind.
-        let probedFrame = probeError == .success ? Self.frame(of: element) : nil
+        // window left behind. Reuse the position the probe already read:
+        // reading it again would double the successful probe's AX cost.
+        let probedFrame = probeError == .success
+            ? Self.frame(of: element, positionValue: value) : nil
         let processAlive = Self.processExists(pid)
         var appAnswer = Self.AppWindowAnswer(
             appWindowsError: .success, listedFrames: [], processAlive: processAlive,
@@ -890,6 +914,7 @@ final class LiveWindowGateway: WindowGateway {
         // confirmation window to a single tick. The element stays until
         // the controller confirms and forgets the window, which is when
         // `release` runs and the slot actually frees.
+        livenessCache.record(pass.verdict, for: handle, at: stamp)
         return pass.verdict
     }
 
@@ -1127,6 +1152,7 @@ final class LiveWindowGateway: WindowGateway {
                 NSLog(
                     "tiled: AXObserverCreate failed for pid %d (%d)", pid,
                     result.status.rawValue)
+                scheduleObservationRetry(for: handle)
                 return
             }
             observers[pid] = newObserver
@@ -1134,6 +1160,7 @@ final class LiveWindowGateway: WindowGateway {
             registerChanges(
                 on: newObserver, element: bindings[handle]?.element, pid: pid,
                 key: token)
+            noteObservationOutcome(handle, token: token)
 
         case .register:
             guard let observer = observers[pid] else {
@@ -1142,10 +1169,45 @@ final class LiveWindowGateway: WindowGateway {
                 // creates one instead of failing here forever.
                 registry.finish(
                     key: token, pid: pid, outcome: .observerUnavailable)
+                scheduleObservationRetry(for: handle)
                 return
             }
             registerChanges(
                 on: observer, element: bindings[handle]?.element, pid: pid, key: token)
+            noteObservationOutcome(handle, token: token)
+        }
+    }
+
+    /// Clears a window's retry budget on a landed registration; otherwise
+    /// schedules the next bounded attempt.
+    private func noteObservationOutcome(_ handle: WindowHandle, token: UInt) {
+        if registry.isObserved(key: token) {
+            observationRetryAttempts[handle] = nil
+            observationRetryPending.remove(handle)
+        } else {
+            scheduleObservationRetry(for: handle)
+        }
+    }
+
+    /// Retries one window's notification registration on the same bounded
+    /// cadence as a failed birth subscription. A retry that fires after
+    /// the handle is released does nothing.
+    private func scheduleObservationRetry(for handle: WindowHandle) {
+        guard trustProbe(), !observationRetryPending.contains(handle),
+            bindings[handle] != nil
+        else { return }
+        let attempt = observationRetryAttempts[handle, default: 0]
+        guard attempt < Self.creationRetryDelays.count else { return }
+        observationRetryAttempts[handle] = attempt + 1
+        observationRetryPending.insert(handle)
+        scheduleRetry(Self.creationRetryDelays[attempt]) { [weak self] in
+            guard let self, self.observationRetryPending.remove(handle) != nil,
+                let binding = self.bindings[handle]
+            else { return }
+            self.observe(
+                handle,
+                onChange: binding.changeHandler ?? {},
+                onDestroyed: binding.destructionHandler ?? {})
         }
     }
 
@@ -2487,6 +2549,9 @@ final class LiveWindowGateway: WindowGateway {
         frames: WindowFrames, pid: pid_t
     ) {
         guard var binding = bindings[handle] else { return }
+        // A churned element is a new identity: the old alive answer must
+        // not stand in for a probe of the new one.
+        livenessCache.forget(handle)
         let oldKey = binding.observedKey
         let oldElement = binding.element
         if let element {
@@ -2859,15 +2924,27 @@ final class LiveWindowGateway: WindowGateway {
     fileprivate static func frame(of element: AXUIElement) -> CGRect? {
         guard
             let axOrigin = readPoint(element, positionAttribute),
-            let size = readSize(element, sizeAttribute)
+            let size = readSize(element, sizeAttribute),
+            let primaryTop = NSScreen.screens.first?.frame.maxY
         else { return nil }
-        // The y-flip needs the primary screen's top edge: with no screen
-        // reported there is no coordinate space to convert into, and the
-        // old guess (`axOrigin.y + size.height`) silently flattened every
-        // frame's y to 0. An unreadable frame is the honest answer, and
-        // every caller already treats nil as "unknown".
-        guard let primaryTop = NSScreen.screens.first?.frame.maxY else { return nil }
-        return appKitFrame(axOrigin: axOrigin, size: size, primaryTop: primaryTop)
+        return appKitFrame(
+            axOrigin: axOrigin, size: size, primaryTop: primaryTop)
+    }
+
+    /// The frame from a position the caller already read, avoiding a
+    /// second position round trip on the liveness probe's success path.
+    /// The y-flip needs the primary screen's top edge: with no screen
+    /// reported there is no coordinate space to convert into.
+    private static func frame(
+        of element: AXUIElement, positionValue: CFTypeRef?
+    ) -> CGRect? {
+        guard
+            let axOrigin = point(from: positionValue),
+            let size = readSize(element, sizeAttribute),
+            let primaryTop = NSScreen.screens.first?.frame.maxY
+        else { return nil }
+        return appKitFrame(
+            axOrigin: axOrigin, size: size, primaryTop: primaryTop)
     }
 
 
@@ -3090,6 +3167,18 @@ final class LiveWindowGateway: WindowGateway {
         guard let axValue = readAXValue(element, attribute) else { return nil }
         var point = CGPoint()
         guard AXValueGetValue(axValue, pointType, &point) else { return nil }
+        return point
+    }
+
+    /// A point already read from an attribute, without another AX call.
+    private static func point(from value: CFTypeRef?) -> CGPoint? {
+        guard let value, CFGetTypeID(value) == AXValueGetTypeID() else {
+            return nil
+        }
+        var point = CGPoint()
+        guard AXValueGetValue(value as! AXValue, pointType, &point) else {
+            return nil
+        }
         return point
     }
 

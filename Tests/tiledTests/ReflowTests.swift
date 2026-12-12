@@ -412,6 +412,28 @@ extension ReflowTests {
             "the evicted window floats at the quarter footprint")
     }
 
+    func testRefusedEvictRestoreKeepsTheTileAndDoesNotGrowTheColumn() {
+        let (a, b, _) = tileLeftColumnAndRightThird()
+
+        gateway.refuseNextWrites(a)
+        gateway.focused = a
+        controller.handleEvict()
+
+        XCTAssertNotNil(canvas.error, "the refusal is narrated")
+        XCTAssertEqual(
+            canvas.state.slot(of: 1), .sixthTopLeft,
+            "the refused window keeps the tile it visibly holds")
+        XCTAssertEqual(
+            canvas.state.slot(of: 2), .sixthBottomLeft,
+            "the survivor does not grow into occupied cells")
+        XCTAssertEqual(
+            gateway.frame(of: a), expectedRect(.sixthTopLeft, for: a),
+            "the refused window stays on its tile frame")
+        XCTAssertEqual(
+            gateway.frame(of: b), expectedRect(.sixthBottomLeft, for: b),
+            "the survivor stays on its own frame")
+    }
+
     func testRefusedReflowWriteRollsTheSurvivorBack() {
         // A refused grow write must not leave state and screen
         // disagreeing about who holds the freed cells: the survivor keeps

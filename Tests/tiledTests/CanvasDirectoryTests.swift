@@ -43,6 +43,7 @@ final class CanvasDirectoryTests: XCTestCase {
 
     private var activeSpaces: [CGDirectDisplayID: SpaceID] = [:]
     private var screens: [ScreenInfo] = []
+    private var clock = Date(timeIntervalSinceReferenceDate: 1_000)
     private var directory: CanvasDirectory!
 
     override func setUp() {
@@ -54,7 +55,8 @@ final class CanvasDirectoryTests: XCTestCase {
             activeSpace: { [weak self] in self?.activeSpaces[$0] },
             focusedWindow: { nil },
             frameOf: { _ in nil },
-            preTileFrameOf: { _ in nil })
+            preTileFrameOf: { _ in nil },
+            now: { [weak self] in self?.clock ?? Date() })
     }
 
     private var identified: TilingSpaceKey {
@@ -238,9 +240,9 @@ final class CanvasDirectoryTests: XCTestCase {
         XCTAssertFalse(directory.isVisible(withheld))
 
         activeSpaces = [:]
-        XCTAssertTrue(
+        XCTAssertFalse(
             directory.isVisible(identified),
-            "an unknown active Space is unknown, not hidden")
+            "an unnameable read cannot confirm a canvas the last answer does not name")
         XCTAssertTrue(
             directory.isVisible(withheld),
             "with no named Space the withheld fallback is the display the user sees")
@@ -464,6 +466,69 @@ final class CanvasDirectoryTests: XCTestCase {
         XCTAssertFalse(
             directory.isVisible(withheld),
             "once the renumbered display names a Space the fallback defers (A7)")
+    }
+
+    /// A transient unreadable Space read keeps the last known canvas
+    /// visible: the display did not change, only its answer hiccuped.
+    func testAReadHiccupKeepsTheLastKnownCanvasVisible() {
+        XCTAssertTrue(directory.isVisible(identified), "the first read names the Space")
+
+        activeSpaces = [:]
+        clock = clock.addingTimeInterval(0.5)
+
+        XCTAssertTrue(
+            directory.isVisible(identified),
+            "the aged last-known Space rides out the hiccup")
+    }
+
+    /// Past the aging window an unreadable answer cannot confirm an
+    /// identified canvas: only the withheld fallback is safe to write.
+    func testAnExpiredUnknownSpaceReadCannotConfirmAnIdentifiedCanvas() {
+        XCTAssertTrue(directory.isVisible(identified), "the first read names the Space")
+
+        activeSpaces = [:]
+        clock = clock.addingTimeInterval(
+            CanvasDirectory.lastKnownSpaceLifetime + 1)
+
+        XCTAssertFalse(
+            directory.isVisible(identified),
+            "an identified canvas is not written blind after the answer expired")
+        XCTAssertTrue(
+            directory.isVisible(withheld),
+            "the withheld fallback is the canvas an unknown-Space action owns")
+    }
+
+    /// Ephemeral content on the named canvas is not a user choice: a
+    /// notice or error there must not block the withheld fallback's heal.
+    func testANamedCanvassNoticeDoesNotBlockTheWithheldHeal() {
+        directory.withCanvas(withheld) { $0.notice = "Switched to Sixths." }
+        directory.withCanvas(identified) {
+            $0.notice = "Nothing to untile."
+            $0.error = "That app refused to resize."
+        }
+
+        let healed = directory.keyForRequester(
+            owned: withheld, frame: nil, preTileFrame: nil)
+
+        XCTAssertEqual(healed, identified, "the fallback re-keys onto the named Space")
+        XCTAssertNil(directory.storedCanvas(for: withheld))
+        XCTAssertEqual(
+            directory.storedCanvas(for: identified)?.notice,
+            "Switched to Sixths.",
+            "the fallback's real content travels with it")
+    }
+
+    /// An explicit layout choice is content: the heal must not replace a
+    /// named canvas the user switched, even when its board is empty.
+    func testAChosenLayoutStillBlocksTheWithheldHeal() {
+        directory.withCanvas(withheld) { $0.notice = "Switched to Sixths." }
+        directory.withCanvas(identified) { $0.adoptLayout(.sixths) }
+
+        let healed = directory.keyForRequester(
+            owned: withheld, frame: nil, preTileFrame: nil)
+
+        XCTAssertEqual(healed, withheld, "the user's layout choice wins")
+        XCTAssertNotNil(directory.storedCanvas(for: withheld))
     }
 
     /// The Features default seeds a canvas the first time it is established

@@ -307,7 +307,7 @@ final class ShortcutsBulkEnableTests: XCTestCase {
             "section disabled: Top Left has no combo")
 
         // Record a fresh combo into the disabled key (legitimate edit).
-        let fresh = HotkeyBinding(modifiers: 0, keyCode: 6)
+        let fresh = HotkeyBinding(modifiers: UInt32(optionKey), keyCode: 6)
         XCTAssertEqual(store.apply(fresh, for: .topLeft), .applied)
 
         // Enable the section via its real bulk button.

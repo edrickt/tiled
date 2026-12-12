@@ -211,6 +211,40 @@ final class UndoIntegrityTests: XCTestCase {
             "the requester's chapter entry still returns it to its vacated slot")
     }
 
+    func testAPartialEvictionRestoreStillLeavesTheEvictionsUndoable() {
+        // Four sixths occupants leave two blockers in the requested left
+        // third, and both mirrored homes are occupied, so the two blockers
+        // are evicted rather than re-housed. One refuses its pre-tile
+        // restore; the other goes home. The refusal must not erase the
+        // chapter for the eviction that did happen.
+        let a = harness.addFocusedWindow(frame: CGRect(x: 0, y: 0, width: 400, height: 300))
+        controller.handle(slot: .sixthTopLeft)
+        let b = harness.addFocusedWindow(frame: CGRect(x: 0, y: 300, width: 400, height: 300))
+        controller.handle(slot: .sixthBottomLeft)
+        harness.addFocusedWindow(frame: CGRect(x: 800, y: 0, width: 400, height: 300))
+        controller.handle(slot: .sixthTopRight)
+        harness.addFocusedWindow(frame: CGRect(x: 800, y: 300, width: 400, height: 300))
+        controller.handle(slot: .sixthBottomRight)
+        let x = harness.addFocusedWindow(frame: CGRect(x: 500, y: 500, width: 300, height: 200))
+        gateway.refuseNextWrites(a)
+
+        controller.handle(slot: .sixthLeft)
+
+        XCTAssertNotNil(canvas.error, "the refused restore is narrated")
+        XCTAssertFalse(
+            canvas.undoStack.isEmpty,
+            "the evictions that landed still push a chapter")
+        XCTAssertEqual(
+            canvas.state.slot(of: controller.registeredID(for: x)!), .sixthLeft,
+            "the requester landed")
+
+        controller.undoLastDisplacement()
+
+        XCTAssertEqual(
+            canvas.state.slot(of: controller.registeredID(for: b)!), .sixthBottomLeft,
+            "the evictee that accepted its restore is undoable")
+    }
+
     func testRepeatedRequesterRefusalIsNamedOnce() {
         // The requester's pre-tile restore and its chapter entry can both
         // refuse. They are one window, so the undo names it once rather
@@ -280,6 +314,43 @@ final class UndoIntegrityTests: XCTestCase {
         XCTAssertEqual(
             canvas.error,
             "Couldn't restore \u{201C}TestApp\u{201D}: it may still be sitting in its old tile.")
+    }
+
+    /// Undo probes the chapter's own canvases, not every tiled window in
+    /// the app: a tiled window on another display is not part of this
+    /// chapter's transaction.
+    func testUndoProbesOnlyItsChapterCanvases() {
+        let other = ScreenInfo(
+            id: ScreenID(rawValue: 2),
+            frame: CGRect(x: 1920, y: 0, width: 1920, height: 1080),
+            visibleFrame: CGRect(x: 1920, y: 0, width: 1920, height: 1080),
+            name: "Display 2")
+        let two = ControllerHarness(
+            screens: [Self.main, other], deathConfirmation: 0)
+        let twoGateway = two.gateway
+        let twoController = two.controller
+        let left = twoGateway.addWindow(
+            frame: CGRect(x: 0, y: 0, width: 800, height: 600))
+        twoGateway.focused = left
+        twoController.handle(slot: .topLeft)
+        let right = twoGateway.addWindow(
+            frame: CGRect(x: 2000, y: 0, width: 800, height: 600))
+        twoGateway.focused = right
+        twoController.handle(slot: .topLeft)
+        let fresh = twoGateway.addWindow(
+            frame: CGRect(x: 100, y: 100, width: 600, height: 400))
+        twoGateway.focused = fresh
+        twoController.handle(slot: .topLeft) // evicts the main window; chapter on main
+        XCTAssertFalse(
+            twoController.canvas(for: twoController.focusedTilingSpace)
+                .undoStack.isEmpty)
+        twoGateway.resetLivenessProbes()
+
+        _ = twoController.undoAction()
+
+        XCTAssertFalse(
+            twoGateway.livenessProbes.contains(right),
+            "the other display's tiled record was not part of the undo")
     }
 
     func testUndoNoticeCountsOnlyRestoredWindows() {
@@ -545,6 +616,24 @@ final class UndoIntegrityTests: XCTestCase {
         gateway.probeDead.insert(b)
         controller.pruneDeadWindows() // deathConfirmation 0 confirms at once
         XCTAssertEqual(gateway.releaseCalls, [b], "confirmed death hands the handle back")
+    }
+
+    func testDestroyNotificationForAnUntiledWindowReleasesItsBinding() {
+        // An untile keeps the element for undo, but once that window is
+        // destroyed there is no frame left to restore and no record to
+        // hold. The adapter must hand the element back instead of retaining
+        // its observer registration for the app's lifetime.
+        let a = harness.addFocusedWindow()
+        controller.handle(slot: .topLeft)
+        controller.untile(window: 1)
+        XCTAssertTrue(gateway.releaseCalls.isEmpty, "untile keeps the element for undo")
+
+        gateway.kill(a)
+        gateway.simulateDestroyed(a)
+
+        XCTAssertEqual(
+            gateway.releaseCalls, [a],
+            "a destroyed untiled window releases its binding")
     }
 
     func testDestroyNotificationReleasesTheHandle() {

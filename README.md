@@ -70,7 +70,7 @@ and dead combos.
 
 ```bash
 swift build            # debug build
-make check             # unit suite (1354 tests) and the published count
+make check             # unit suite (1396 tests) and the published count
 make app               # release build bundled as build/Tiled.app
 ```
 
@@ -86,8 +86,9 @@ See [docs/developing.md](docs/developing.md) for the `swift run` Accessibility n
 ## Status
 
 Shipped are the menu bar app, 17 hotkeys, sixths layout, live resizing,
-per-Space canvases, drag-out, remappable shortcuts, and undo.
-Next is owned overlay resize handles. Gaps stay out for now.
+per-Space canvases, drag-out, remappable shortcuts, a configurable window gap,
+Features switches, and undo.
+Next is owned overlay resize handles.
 
 ## License
 

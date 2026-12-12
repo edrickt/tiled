@@ -44,6 +44,43 @@ final class PerMonitorTests: XCTestCase {
 
     // MARK: Independent occupancy and layouts
 
+    /// An action probes only the canvas it can write. A tiled window on
+    /// the other display is not part of an untile's transaction, so its
+    /// liveness must not cost this action another AX round trip.
+    func testAnUntileProbesOnlyTheWindowsOwnCanvas() {
+        let left = tileOnLeft()
+        controller.handle(slot: .topLeft)
+        tileOnRight()
+        controller.handle(slot: .topLeft)
+        let leftID = controller.registeredID(for: left)!
+        gateway.resetLivenessProbes()
+
+        controller.untile(window: leftID)
+
+        XCTAssertEqual(
+            gateway.livenessProbes, [left],
+            "the other display's tiled record was not probed")
+    }
+
+    /// The inert-key recovery must not teach the switch hotkey when the
+    /// pointer is on another display: that key switches the cursor's
+    /// canvas, not this window's.
+    func testAnInertKeyOnABackgroundDisplayNamesTheMenuRowNotTheCursorSwitch() {
+        let left = tileOnLeft()
+        controller.handle(slot: .topLeft)
+        gateway.focused = left
+        controller.switchLayoutLabelProvider = { "⌥⇧\\" }
+        harness.fireCursorMove(to: CGPoint(x: 2500, y: 500))
+
+        let receipt = controller.handle(slotKey: .topMiddle)
+
+        XCTAssertEqual(
+            receipt.announcement,
+            "“Top Middle” has no slot in Quarters. It belongs to Sixths. "
+                + "Switch to Sixths from the Tiled menu.",
+            "the cursor is on the other display, so the hotkey would switch the wrong canvas")
+    }
+
     func testSameSlotCoexistsOnBothMonitors() {
         let a = tileOnLeft()
         controller.handle(slot: .topLeft)

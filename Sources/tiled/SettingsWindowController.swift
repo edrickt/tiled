@@ -1,9 +1,9 @@
 import AppKit
 
-/// The tiled Settings window: a thin shell around three tab modules.
+/// The tiled Settings window: a thin shell around four tab modules.
 /// Owns tab assembly, selection, rebuild, and initial-focus placement;
 /// every tab's content, state, and actions live in its own module
-/// (WelcomeTab, GeneralTab, ShortcutsTab).
+/// (WelcomeTab, GeneralTab, FeaturesTab, ShortcutsTab).
 final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     enum Tab: Int {
         case welcome
@@ -42,10 +42,12 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     /// Called after any binding change so the delegate can re-register
     /// hotkeys and refresh the menu.
     var onHotkeysChange: (() -> Void)?
-    /// Called after any Features switch changes so the delegate can push
-    /// the live title-bar setting to the gateway. Reflow, drag-out, edge
-    /// resizing, and the default layout are read live at their next use.
-    var onFeaturesChange: (() -> Void)?
+    /// Called with the snapshot the Features tab just persisted so the
+    /// delegate can push the settings that must land immediately (the
+    /// title-bar tap, the tile gap, and the default layout of untouched
+    /// canvases). Reflow, drag-out, and edge resizing are read live at
+    /// their next use.
+    var onFeaturesChange: ((FeatureSettings) -> Void)?
     /// Actions whose global hotkey lost registration (owned by another
     /// app), forwarded to the Shortcuts tab so a cross-app failure
     /// surfaces beside the recorder that accepted the combo, and to
@@ -110,7 +112,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         welcomeTab.onDismiss = { [weak self] in self?.dismissWelcome() }
         generalTab.onHideIconChange = { [weak self] in self?.onHideIconChange?($0) }
         generalTab.onShowGuide = { [weak self] in self?.showWelcomeAgain() }
-        featuresTab.onFeatureChange = { [weak self] in self?.onFeaturesChange?() }
+        featuresTab.onFeatureChange = { [weak self] settings in
+            self?.onFeaturesChange?(settings)
+        }
         welcomeTab.onOpenAccessibilitySettings = { [weak self] in
             self?.onOpenAccessibilitySettings?()
         }
@@ -323,6 +327,12 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         if let checkbox = generalTab.firstControl {
             window?.makeFirstResponder(checkbox)
         }
+    }
+
+    /// Re-reads the shared store after an external change (the delegate's
+    /// hide-icon recovery) so a visible tab cannot show a stale switch.
+    func reloadValues() {
+        loadValues()
     }
 
     private func loadValues() {

@@ -45,18 +45,50 @@ final class AppSettings {
         set { defaults.set(newValue, forKey: Self.welcomeKey) }
     }
 
+    /// The one snapshot every production surface reads. The individual
+    /// properties below are the persisted fields; this is their value.
+    var featureSettings: FeatureSettings {
+        get {
+            FeatureSettings(
+                titleBarDoubleClickExpand: titleBarDoubleClickExpand,
+                reflowEnabled: reflowEnabled,
+                reflowDirection: reflowDirection,
+                dragOutEnabled: dragOutEnabled,
+                edgeResizeEnabled: edgeResizeEnabled,
+                defaultLayout: defaultLayout,
+                windowGap: windowGap)
+        }
+        set {
+            titleBarDoubleClickExpand = newValue.titleBarDoubleClickExpand
+            reflowEnabled = newValue.reflowEnabled
+            reflowDirection = newValue.reflowDirection
+            dragOutEnabled = newValue.dragOutEnabled
+            edgeResizeEnabled = newValue.edgeResizeEnabled
+            defaultLayout = newValue.defaultLayout
+            windowGap = newValue.windowGap
+        }
+    }
+
     /// Whether a title-bar double-click runs Tiled's expand toggle and
     /// consumes the click. Off hands the gesture back to the app and
     /// macOS; the Expand hotkey is unaffected.
     var titleBarDoubleClickExpand: Bool {
-        get { flag(Self.titleBarDoubleClickKey, defaultValue: true) }
+        get {
+            flag(
+                Self.titleBarDoubleClickKey,
+                defaultValue: FeatureSettings.defaults.titleBarDoubleClickExpand)
+        }
         set { defaults.set(newValue, forKey: Self.titleBarDoubleClickKey) }
     }
 
     /// Whether freed cells grow a neighbouring survivor. Off leaves the
     /// cells empty; eviction and re-house rules are unchanged.
     var reflowEnabled: Bool {
-        get { flag(Self.reflowKey, defaultValue: true) }
+        get {
+            flag(
+                Self.reflowKey,
+                defaultValue: FeatureSettings.defaults.reflowEnabled)
+        }
         set { defaults.set(newValue, forKey: Self.reflowKey) }
     }
 
@@ -66,8 +98,9 @@ final class AppSettings {
     var reflowDirection: ReflowDirection {
         get {
             guard let raw = defaults.string(forKey: Self.reflowDirectionKey)
-            else { return .rightmost }
-            return ReflowDirection(rawValue: raw) ?? .rightmost
+            else { return FeatureSettings.defaults.reflowDirection }
+            return ReflowDirection(rawValue: raw)
+                ?? FeatureSettings.defaults.reflowDirection
         }
         set { defaults.set(newValue.rawValue, forKey: Self.reflowDirectionKey) }
     }
@@ -75,7 +108,11 @@ final class AppSettings {
     /// Whether a title-bar drag past the untile distance releases the
     /// slot. Off snaps every title-bar drag back into its slot.
     var dragOutEnabled: Bool {
-        get { flag(Self.dragOutKey, defaultValue: true) }
+        get {
+            flag(
+                Self.dragOutKey,
+                defaultValue: FeatureSettings.defaults.dragOutEnabled)
+        }
         set { defaults.set(newValue, forKey: Self.dragOutKey) }
     }
 
@@ -83,18 +120,25 @@ final class AppSettings {
     /// reasserts on release, so the stored splits win and the dragged
     /// window snaps back.
     var edgeResizeEnabled: Bool {
-        get { flag(Self.edgeResizeKey, defaultValue: true) }
+        get {
+            flag(
+                Self.edgeResizeKey,
+                defaultValue: FeatureSettings.defaults.edgeResizeEnabled)
+        }
         set { defaults.set(newValue, forKey: Self.edgeResizeKey) }
     }
 
-    /// The layout a canvas adopts when it is established. Existing
-    /// canvases keep their stored layout; the next launch clears the
-    /// in-memory canvas table, so every canvas starts here again.
+    /// The layout a canvas adopts when it is established. A canvas the
+    /// user filled or switched keeps its stored layout; an untouched one
+    /// follows a changed default (the controller's change plan adopts it).
+    /// The next launch clears the in-memory canvas table, so every canvas
+    /// starts here again.
     var defaultLayout: LayoutKind {
         get {
             guard let raw = defaults.string(forKey: Self.defaultLayoutKey)
-            else { return .fresh }
-            return LayoutKind(rawValue: raw) ?? .fresh
+            else { return FeatureSettings.defaults.defaultLayout }
+            return LayoutKind(rawValue: raw)
+                ?? FeatureSettings.defaults.defaultLayout
         }
         set { defaults.set(newValue.rawValue, forKey: Self.defaultLayoutKey) }
     }
@@ -110,7 +154,8 @@ final class AppSettings {
     /// derive.
     var windowGap: CGFloat {
         get {
-            guard defaults.object(forKey: Self.windowGapKey) != nil else { return 0 }
+            guard defaults.object(forKey: Self.windowGapKey) != nil
+            else { return FeatureSettings.defaults.windowGap }
             return Self.clampedGap(CGFloat(defaults.double(forKey: Self.windowGapKey)))
         }
         set { defaults.set(Double(Self.clampedGap(newValue)), forKey: Self.windowGapKey) }

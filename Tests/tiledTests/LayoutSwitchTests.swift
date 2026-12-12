@@ -86,6 +86,40 @@ final class LayoutSwitchTests: XCTestCase {
         XCTAssertEqual(sixths.canvas.state.layout, .sixths)
     }
 
+    /// A changed Features default follows onto a canvas the user never
+    /// filled or switched, and stays put on one they did. No write is
+    /// needed: the empty canvas has nothing on screen to move.
+    func testAChangedDefaultLayoutAdoptsOnlyUntouchedCanvases() {
+        controller.untileAll()
+        XCTAssertFalse(canvas.layoutChosen, "establishing is not a choice")
+
+        controller.applyFeatures(FeatureSettings(defaultLayout: .sixths))
+
+        XCTAssertEqual(
+            canvas.state.layout, .sixths,
+            "an untouched canvas follows the new default")
+        XCTAssertFalse(
+            canvas.layoutChosen,
+            "following the configured default is still not a user choice")
+
+        harness.addFocusedWindow()
+        controller.handle(slotKey: Slot.topLeft.key)
+        let tiled = canvas.rect(for: .topLeft)
+        controller.applyFeatures(FeatureSettings(defaultLayout: .quarters))
+        XCTAssertEqual(
+            canvas.state.layout, .sixths,
+            "a filled canvas keeps the layout its tiles live in")
+        XCTAssertEqual(canvas.rect(for: .topLeft), tiled)
+
+        let empty = ControllerHarness(
+            screens: [Self.main], deathConfirmation: 0, isMouseDown: { true })
+        empty.controller.handleSwitchLayout(to: .sixths)
+        empty.controller.applyFeatures(FeatureSettings(defaultLayout: .quarters))
+        XCTAssertEqual(
+            empty.canvas.state.layout, .sixths,
+            "an explicit switch away from the default is a user choice")
+    }
+
     func testSwitchUntilesEveryOccupantAndKeepsTheGridFractions() {
         let first = harness.addFocusedWindow()
         tileQuarter(.topLeft)

@@ -36,6 +36,13 @@ final class CanvasDirectory {
     /// notification, so the memoized provider must be refreshed at action
     /// time; an injected provider is already live and leaves this empty.
     private let refreshScreens: () -> Void
+    /// Wall clock for the aged last-known Space. When the window server
+    /// cannot name a display's active Space, the last answer is trusted
+    /// for this long: long enough to ride out a transient read, short
+    /// enough that a display whose Space really changed cannot keep
+    /// writing the old canvas indefinitely.
+    private let now: () -> Date
+    private var lastKnownSpaces: [ScreenID: (space: SpaceID, at: Date)] = [:]
 
     /// Per-canvas tiling spaces: each display's each Mission Control
     /// Space runs its own occupancy, records, expansion, splitters, undo
@@ -66,7 +73,8 @@ final class CanvasDirectory {
         preTileFrameOf: @escaping (WindowHandle) -> CGRect?,
         refreshScreens: @escaping () -> Void = {},
         defaultLayout: @escaping () -> LayoutKind = { .fresh },
-        windowGap: @escaping () -> CGFloat = { 0 }
+        windowGap: @escaping () -> CGFloat = { 0 },
+        now: @escaping () -> Date = Date.init
     ) {
         self.screens = screens
         self.activeSpace = activeSpace
@@ -76,6 +84,7 @@ final class CanvasDirectory {
         self.refreshScreens = refreshScreens
         self.defaultLayout = defaultLayout
         self.windowGap = windowGap
+        self.now = now
     }
 
     // MARK: Canvas table
@@ -107,9 +116,10 @@ final class CanvasDirectory {
     /// through here so no surface can write around the stored frame.
     @discardableResult
     func withCanvas<T>(
-        _ space: TilingSpaceKey, _ body: (inout TilingSpace) -> T
+        _ space: TilingSpaceKey, refresh: Bool = true,
+        _ body: (inout TilingSpace) -> T
     ) -> T {
-        refreshFrames([space])
+        if refresh { refreshFrames([space]) }
         var value = spaces[space] ?? establishedCanvas(for: space)
         value.windowGap = windowGap()
         let result = body(&value)
@@ -166,7 +176,7 @@ final class CanvasDirectory {
     func key(for screen: ScreenID?) -> TilingSpaceKey {
         let resolved = screen ?? screens().first?.id
         return TilingSpaceKey(
-            screen: resolved, space: activeSpaceID(on: resolved))
+            screen: resolved, space: readActiveSpaceID(on: resolved))
     }
 
     /// Canvas for a tiling request: an owned canvas wins (a tiled window
@@ -223,7 +233,7 @@ final class CanvasDirectory {
     /// shows. Other canvases' tags and legacy nil tags are untouched.
     private func healedWithheldCanvas(_ key: TilingSpaceKey) -> TilingSpaceKey {
         guard key.space == nil, let screen = key.screen,
-            let space = activeSpaceID(on: screen),
+            let space = readActiveSpaceID(on: screen),
             var canvas = spaces[key]
         else { return key }
         let named = TilingSpaceKey(screen: screen, space: space)
@@ -369,18 +379,27 @@ final class CanvasDirectory {
     /// a withheld id is, so the write proceeds. Once the display names a
     /// Space, its old withheld canvas is a stale fallback kept for the
     /// manage list and defers writes like any hidden canvas. An unnameable
-    /// Space also leaves every identified canvas *unknown*, not hidden.
+    /// read uses the display's last named Space for a short lifetime; past
+    /// it, an identified canvas is unknown and cannot be written blind,
+    /// while the withheld fallback stays visible.
     func isVisible(_ space: TilingSpaceKey) -> Bool {
         guard let screen = space.screen else { return true }
         guard screens().contains(where: { $0.id == screen }) else { return false }
-        // No answer names the visible Space: unknown, not different.
-        guard let active = activeSpaceID(on: screen) else { return true }
+        guard let current = readActiveSpaceID(on: screen) else {
+            // Unknown current Space: the withheld fallback is the canvas
+            // an action writes, so it stays visible. An identified canvas
+            // is visible only if it is the last Space the display named,
+            // and only while that answer is still fresh; an older or
+            // never-known answer cannot confirm it.
+            if space.space == nil { return true }
+            return activeSpaceID(on: screen) == space.space
+        }
         guard let id = space.space else {
             // The display names a Space, so the withheld fallback is not
             // the canvas the user is looking at.
             return false
         }
-        return active == id
+        return current == id
     }
 
     /// The visible frame of a canvas's own display: the one geometry every
@@ -497,11 +516,35 @@ final class CanvasDirectory {
 
     // MARK: Private resolution
 
-    private func activeSpaceID(on screen: ScreenID?) -> SpaceID? {
+    /// How long a display's last successfully-read Space may stand in for
+    /// an unreadable one. Longer than a transient AX/SkyLight hiccup and
+    /// shorter than a user's Space switch, which posts its own change.
+    static let lastKnownSpaceLifetime: TimeInterval = 2.0
+
+    /// The display's current active Space, recorded for the aged
+    /// fallback. Key resolution uses this live answer: when the server
+    /// withholds it, a request belongs to the withheld fallback, exactly
+    /// as before the cache existed.
+    private func readActiveSpaceID(on screen: ScreenID?) -> SpaceID? {
         guard let screen,
             let info = screens().first(where: { $0.id == screen })
         else { return nil }
-        return activeSpace(info.displayID)
+        guard let read = activeSpace(info.displayID) else { return nil }
+        lastKnownSpaces[screen] = (read, now())
+        return read
+    }
+
+    /// The display's current active Space, or the last one it named within
+    /// `lastKnownSpaceLifetime` when the current read is unnameable. This
+    /// is the visibility answer for an identified canvas: a hiccup keeps
+    /// the canvas the user is looking at visible, but an expired answer
+    /// cannot confirm it.
+    private func activeSpaceID(on screen: ScreenID?) -> SpaceID? {
+        if let current = readActiveSpaceID(on: screen) { return current }
+        guard let screen, let remembered = lastKnownSpaces[screen],
+            now().timeIntervalSince(remembered.at) < Self.lastKnownSpaceLifetime
+        else { return nil }
+        return remembered.space
     }
 
     /// A display's withheld-Space canvas, when it still holds windows or

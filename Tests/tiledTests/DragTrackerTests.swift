@@ -738,6 +738,7 @@ final class DragTrackerTests: XCTestCase {
         tracker.forget(1)
 
         dragTicks(1, size: size, to: [(0, 400), (10, 410), (15, 415)])
+        isDown = false // the release: the debounce is the missed-mouse-up fallback
         dragEndFires.last?()
 
         XCTAssertEqual(decisions, [.snapback(1)], "a short title-bar drag snaps back")
@@ -749,6 +750,7 @@ final class DragTrackerTests: XCTestCase {
         tracker.forget(1)
 
         dragTicks(1, size: size, to: [(0, 400), (40, 440), (100, 500)])
+        isDown = false // the release: the debounce is the missed-mouse-up fallback
         dragEndFires.last?()
 
         XCTAssertEqual(decisions, [.untile(1)], "drag distance ~141pt crosses the untile distance")
@@ -898,6 +900,7 @@ final class DragTrackerTests: XCTestCase {
         XCTAssertEqual(
             decisions, [.resize(1)],
             "an edge drag's release must not decide a programmatic translation")
+        isDown = false // the release: the debounce is the missed-mouse-up fallback
         dragEndFires.last?()
         XCTAssertEqual(decisions, [.resize(1), .snapback(1)])
     }
@@ -924,6 +927,7 @@ final class DragTrackerTests: XCTestCase {
             id: 1, frame: CGRect(x: 300, y: 800, width: 500, height: 400))
 
         XCTAssertTrue(decisions.isEmpty, "past the release window nothing is claimed")
+        isDown = false // the release: the debounce is the missed-mouse-up fallback
         dragEndFires.last?()
         XCTAssertEqual(decisions, [.snapback(1)])
     }
@@ -1114,6 +1118,7 @@ final class DragTrackerTests: XCTestCase {
         XCTAssertTrue(
             decisions.isEmpty,
             "a tick past the release grace tracks as an ordinary move")
+        isDown = false // the release: the debounce is the missed-mouse-up fallback
         dragEndFires.last?()
         XCTAssertEqual(
             decisions, [.snapback(1)],
@@ -1136,6 +1141,7 @@ final class DragTrackerTests: XCTestCase {
             id: 1, frame: CGRect(x: 300, y: 800, width: 500, height: 400))
 
         XCTAssertTrue(decisions.isEmpty, "the click authorizes no trailing drag")
+        isDown = false // the release: the debounce is the missed-mouse-up fallback
         dragEndFires.last?()
         XCTAssertEqual(decisions, [.snapback(1)])
     }
@@ -1150,6 +1156,7 @@ final class DragTrackerTests: XCTestCase {
             id: 1, frame: CGRect(x: 300, y: 800, width: 500, height: 400))
 
         XCTAssertTrue(decisions.isEmpty, "the new press cancels the old release")
+        isDown = false // the release: the debounce is the missed-mouse-up fallback
         dragEndFires.last?()
         XCTAssertEqual(decisions, [.snapback(1)])
     }
@@ -1174,6 +1181,7 @@ final class DragTrackerTests: XCTestCase {
             id: 2, frame: CGRect(x: 400, y: 0, width: 500, height: 400))
 
         XCTAssertTrue(decisions.isEmpty, "window 2's jump is not the hand's drag")
+        isDown = false // the release: the debounce is the missed-mouse-up fallback
         dragEndFires.last?()
         XCTAssertEqual(decisions, [.snapback(2)])
     }
@@ -1291,6 +1299,7 @@ final class DragTrackerTests: XCTestCase {
         // One far tick: a programmatic move, not a hand drag (hand drags
         // stream). It must snap back, never untile.
         dragTicks(1, size: size, to: [(0, 400), (400, 800)])
+        isDown = false // the release: the debounce is the missed-mouse-up fallback
         dragEndFires.last?()
 
         XCTAssertEqual(decisions, [.snapback(1)])
@@ -1587,6 +1596,7 @@ final class DragTrackerTests: XCTestCase {
 
         // Release (~14pt of drag, well inside the untile distance): the
         // pending drag end snaps the window back into its slot.
+        isDown = false // the release: the debounce is the missed-mouse-up fallback
         dragEndFires.last?()
         XCTAssertEqual(decisions, [.snapback(1)])
     }

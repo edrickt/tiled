@@ -30,6 +30,11 @@ final class TilingSpaceHarness {
     /// a test pin that a restore participates in echo handling (and that
     /// a deferred or no-op one arms nothing).
     private(set) var expectedWrites: [WindowID] = []
+    /// Checks the shared write policy asked to schedule. The harness owns
+    /// no controller timer, so it records the request instead of running
+    /// it; a suite that needs the late verdict drives the controller's
+    /// `verifyFires` or `FrameWriterTests`' injected closure.
+    private(set) var scheduledChecks: [(id: WindowID, space: TilingSpaceKey)] = []
     /// The drag-end decisions this harness's tracker emitted, in order:
     /// lets a canvas test drive the same drag loop the controller wires
     /// and pin what a skipped write's baseline makes detectable.
@@ -71,7 +76,9 @@ final class TilingSpaceHarness {
             seedBaseline: { [weak self] id, target in
                 self?.tracker.seedBaseline(id, target)
             },
-            scheduleCheck: { _, _ in },
+            scheduleCheck: { [weak self] id, space in
+                self?.scheduledChecks.append((id, space))
+            },
             log: { _ in })
     }
 

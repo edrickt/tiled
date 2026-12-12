@@ -139,6 +139,10 @@ final class DragTracker {
         /// arms the mouse-up reassert, so the stored split wins and the
         /// dragged window snaps back on release.
         var edgeResizeEnabled: () -> Bool = { true }
+        /// Whether the window is expanded over the layout. An expanded
+        /// window is tracked so a handless resize or title-bar drag can be
+        /// undone, but it never moves a splitter and never drags out.
+        var isExpanded: (WindowID) -> Bool = { _ in false }
     }
 
     /// What one axis's two edge deltas say about a tick. The tracker sees
@@ -901,6 +905,21 @@ final class DragTracker {
     /// there is a programmatic move, and snaps back.
     private func endDrag(id: WindowID, decidedAtMouseUp: Bool) {
         guard context.slotOf(id) != nil, let drag = drags[id] else { return }
+        // The debounce is the fallback for a mouse-up the OS did not
+        // deliver. A held button is not a missed release: a user pausing
+        // to position a window must not have the slot released under the
+        // hand. Keep the drag alive; the next tick reschedules, and a real
+        // mouse-up decides immediately.
+        if !decidedAtMouseUp, context.isMouseDown() {
+            log("dragend win\(id) held; waiting for release")
+            // Keep the fallback alive without deciding: if the mouse-up is
+            // eventually missed too, the next quiet beat after the button
+            // reads up still ends the drag.
+            drags[id]?.cancelDragEnd = scheduleDragEnd { [weak self] in
+                self?.endDrag(id: id, decidedAtMouseUp: false)
+            }
+            return
+        }
         // Retire the pending timer (the silence debounce or the release
         // beat): a fired beat landing after a new gesture began on this
         // window must never decide that gesture.
@@ -930,8 +949,11 @@ final class DragTracker {
         let handDrag = decidedAtMouseUp
             ? drag.beganUnderHandPress
             : drag.ticks >= 2
-        guard context.dragOutEnabled(), distance > Self.untileDragDistance,
-            handDrag
+        // An expanded window owns the screen, not a tile: a title-bar
+        // drag must not drag it out, and the mouse-up refill puts it back
+        // over the layout.
+        guard !context.isExpanded(id), context.dragOutEnabled(),
+            distance > Self.untileDragDistance, handDrag
         else {
             log("dragend win\(id) snapback")
             onDragEnd(.snapback(id))
@@ -977,6 +999,7 @@ final class DragTracker {
         let bounds = gridProvider.visibleFrame(space)
         guard bounds.width > 0, bounds.height > 0 else { return false }
         let gap = gridProvider.windowGap(space)
+        let expanded = context.isExpanded(id)
         let threshold = Self.edgeMoveThreshold
 
         func moved(_ a: CGFloat, _ b: CGFloat) -> Bool { abs(a - b) > threshold }
@@ -989,6 +1012,10 @@ final class DragTracker {
             let position = edge.position(in: new)
             guard moved(position, edge.position(in: old)) else { continue }
             anyEdgeMoved = true
+            // An expanded window covers the layout; its edges are not
+            // placed on the grid's splitters. Track the movement for the
+            // mouse-up refill, but never commit a fraction from it.
+            guard !expanded else { continue }
             // A screen edge has no splitter to move, and the native drag
             // owns the window's own frame: committing there would fight
             // it. The pending mark below still makes mouse-up snap the

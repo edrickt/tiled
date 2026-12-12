@@ -745,6 +745,13 @@ final class ShortcutsTab: NSObject {
                     "\(action.title) kept its old shortcut."
                 render(ShortcutNotice(failures: hotkeyFailureMessages(), conflict: message))
                 NSLog("Tiled: %@", message)
+            case .unusable:
+                button.showBinding(hotkeyStore.binding(for: action))
+                let message =
+                    "\(candidate.label ?? "That combo") needs at least one of ⌃⌥⌘; " +
+                    "\(action.title) kept its old shortcut."
+                render(ShortcutNotice(failures: hotkeyFailureMessages(), conflict: message))
+                NSLog("Tiled: %@", message)
             case .duplicate(let actions):
                 // Keep the old binding and say, in words, who owns the
                 // combo: a shake alone left users retrying the same combo

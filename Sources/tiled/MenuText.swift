@@ -120,6 +120,15 @@ enum MenuText {
         "No focused window: click a window first."
     }
 
+    /// Untile/evict on a window whose display is no longer attached. The
+    /// window server has moved the window onto an attached display, but
+    /// its record lives on the kept canvas; writing the floating frame
+    /// there would defer forever. The row answers honestly instead of
+    /// releasing a slot its window cannot leave.
+    static func windowOnDisconnectedDisplayAnnouncement() -> String {
+        "That window is on a disconnected display; reconnect it to untile it."
+    }
+
     /// The manage row's "Tile Focused Window Here" when the row's window
     /// lives on a canvas other than the focused window's. Tiling there
     /// would migrate the focused window across a display or Space, which
@@ -225,6 +234,20 @@ enum MenuText {
     /// blaming a refusal the app never gave.
     static func growthIgnoredAnnouncement(windowName: String?) -> String {
         "\(windowName ?? "That window") couldn't take the freed space: the app ignored the resize."
+    }
+
+    /// A moved window's write reported success and the app never moved
+    /// it. A move is not a first placement: the plan keeps the window
+    /// tiled, so the sentence narrates the disagreement instead of
+    /// claiming a fresh tile landed.
+    static func moveIgnoredAnnouncement(windowName: String) -> String {
+        "\(windowName) couldn't move: the app ignored the resize."
+    }
+
+    static func moveIgnoredAnnouncement(count: Int) -> String {
+        count == 1
+            ? "That window couldn't move: the app ignored the resize."
+            : "\(count) windows couldn't move: their apps ignored the resize."
     }
 
     /// A ⌥⇧⏎ expand write was refused. Mirrors `refusedAnnouncement` but

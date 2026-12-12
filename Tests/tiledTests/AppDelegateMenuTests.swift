@@ -79,6 +79,24 @@ final class AppDelegateMenuTests: XCTestCase {
         XCTAssertEqual(presentation.statusLine, "Built-in · Quarters · 2 tiled")
     }
 
+    /// A disconnected display has no current canvas to ask for its layout:
+    /// the header must come from the rows themselves, not from
+    /// `actionKey`'s empty identified canvas.
+    func testSectionLayoutComesFromTheRowsNotTheDisplayResolution() {
+        let display = ScreenID(rawValue: 0)
+        let rows = [
+            row(1, .sixthTopLeft, screen: display, screenName: "Disconnected display")
+        ]
+
+        let presentation = MenuReads.monitorPresentation(
+            rows: rows, layoutForScreen: { _ in .quarters })
+
+        XCTAssertEqual(
+            presentation.sections.first?.title,
+            "Disconnected display · Sixths · 1 tiled",
+            "the row's sixths slot names the layout, not the empty current canvas")
+    }
+
     func testNoWindowsAtAllRendersTheEmptyStatusLine() {
         let presentation = MenuReads.monitorPresentation(
             rows: [], layoutForScreen: { _ in .sixths })
@@ -396,6 +414,41 @@ final class AppDelegateMenuTests: XCTestCase {
         presenter.refresh()
         XCTAssertEqual(presenter.menuBuilds, 1, "a hidden icon builds nothing")
         XCTAssertEqual(presenter.iconDraws, 1)
+    }
+
+    /// Showing the icon builds a real `NSMenu`, not only a snapshot:
+    /// root actions carry their key equivalents and the tile row owns a
+    /// populated submenu of concrete slot rows.
+    func testShowingTheIconBuildsTheRealMenuRows() throws {
+        let defaults = temporaryDefaults()
+        let controller = TilingController(
+            gateway: FakeWindowGateway(), pruneInterval: nil,
+            screens: { [Self.firstDisplay] }, deathConfirmation: 0)
+        controller.onChange = {}
+        let presenter = MenuBarPresenter(
+            controller: controller,
+            hotkeyStore: HotkeyStore(defaults: defaults),
+            hotkeyService: { nil },
+            actionTarget: NSObject())
+        presenter.showIcon()
+        defer { presenter.hideIcon() }
+
+        let menu = try XCTUnwrap(
+            presenter.lastBuiltMenu ?? presenter.statusButton?.menu)
+        let settings = try XCTUnwrap(
+            menu.items.first { $0.title == "Settings…" })
+        XCTAssertEqual(settings.keyEquivalent, ",")
+        let quit = try XCTUnwrap(menu.items.first { $0.title == "Quit Tiled" })
+        XCTAssertEqual(quit.keyEquivalent, "q")
+        let tile = try XCTUnwrap(
+            menu.items.first { $0.title == "Tile Focused Window" })
+        let rows = try XCTUnwrap(tile.submenu).items.map(\.title)
+        XCTAssertTrue(
+            rows.contains { $0.hasPrefix("Top Left") },
+            "the real submenu carries the concrete slot rows, got: \(rows)")
+        XCTAssertEqual(
+            presenter.menuBuilds, 1,
+            "showIcon is still the one build")
     }
 
     func testLabelOnlyRemapChangesThePresenterSnapshot() {

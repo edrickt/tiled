@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 import XCTest
 
 @testable import tiled
@@ -31,7 +32,8 @@ final class ShortcutsGroupingTests: XCTestCase {
     }
 
     func testSectionsGroupRecordersWithoutChangingBindings() {
-        let custom = HotkeyBinding(modifiers: 0, keyCode: 0)
+        let custom = HotkeyBinding(
+            modifiers: UInt32(optionKey), keyCode: UInt32(kVK_ANSI_A))
         store.set(custom, for: .middleColumn)
         let tab = ShortcutsTab(hotkeyStore: store, defaults: defaults)
         let view = tab.build(size: NSSize(width: 440, height: 480), window: nil)
@@ -62,7 +64,7 @@ final class ShortcutsGroupingTests: XCTestCase {
             descendants(of: view).compactMap { $0 as? RecorderButton }
                 .first { $0.hotkeyAction == .slotKey(.middleColumn) }?
                 .accessibilityValue() as? String,
-            "A")
+            "⌥A")
     }
 
     func testCollapsingSlotKeysHidesItsSubgroupsAndLeavesAppActionsLeading() throws {

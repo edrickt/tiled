@@ -7,7 +7,8 @@ Status: accepted
 
 > Note (2026-12-01): the fresh-canvas default is now a Features setting
 > (Quarters or Sixths). A canvas adopts it when first established and on
-> the next launch; a canvas already on screen keeps its stored layout.
+> the next launch; a canvas the user filled or switched keeps its stored
+> layout, while an untouched one follows a changed default.
 > `setLayout` remains the only writer and the stored-layout model below is
 > unchanged.
 

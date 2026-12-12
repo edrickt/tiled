@@ -277,6 +277,7 @@ final class MenuBarPresenter: NSObject, NSMenuDelegate {
         menu.autoenablesItems = false
         menu.delegate = self
         populate(menu, from: snapshot)
+        lastBuiltMenu = menu
         return menu
     }
 
@@ -335,10 +336,13 @@ final class MenuBarPresenter: NSObject, NSMenuDelegate {
         cachedTrust = nil
     }
 
-    /// Test seams: how many NSMenus this presenter has built and how many
-    /// glyphs it has rasterized. A hidden icon must do neither.
+    /// Test seams: how many NSMenus this presenter has built, how many
+    /// glyphs it has rasterized, and the last menu built. A hidden icon
+    /// must build and draw neither. The menu is held because a headless
+    /// process's status item need not retain it.
     private(set) var menuBuilds = 0
     private(set) var iconDraws = 0
+    private(set) var lastBuiltMenu: NSMenu?
 
     /// The current trust answer, queried at most once per invalidated
     /// pass.

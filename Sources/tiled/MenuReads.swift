@@ -79,7 +79,7 @@ struct MenuReads {
             }
         let rows = controller.tiledWindowsInfo
         self.rows = rows
-        self.expandState = controller.focusedExpandState
+        self.expandState = controller.focusedExpandState(on: space)
         // The one house rule for an advertised combo: a failed registration
         // is not a shortcut. The warning row above already diagnoses it, and
         // teaching the dead combo as the row's shortcut contradicted it on
@@ -141,10 +141,14 @@ struct MenuReads {
                     let layouts = Set(displayRows.map(\.slot.layout))
                     let display = row.screenName ?? "Display"
                     let noun = count == 1 ? "1 tiled" : "\(count) tiled"
-                    let title =
-                        layouts.count > 1
-                        ? "\(display) · \(noun)"
-                        : "\(display) · \(layoutForScreen(row.screen).title) · \(noun)"
+                    // The rows know their own layout. A disconnected
+                    // display or a withheld canvas has no current canvas
+                    // to ask, and `actionKey` would answer for a different
+                    // canvas than the one a row came from. Use the rows;
+                    // omit the layout only when they disagree.
+                    let layoutName = layouts.count == 1 ? layouts.first?.title : nil
+                    let layoutPart = layoutName.map { " · \($0)" } ?? ""
+                    let title = "\(display)\(layoutPart) · \(noun)"
                     built.append(.init(title: title, key: row.screen))
                 }
                 ordered.append(.init(

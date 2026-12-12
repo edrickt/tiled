@@ -1,3 +1,4 @@
+import Carbon.HIToolbox
 import Foundation
 import XCTest
 
@@ -37,7 +38,7 @@ final class RetiredSlotNamespaceTests: XCTestCase {
     func testOldSixthsOverrideSurvivesRetirement() {
         let (suite, defaults) = makeDefaults()
         defer { cleanup(suite) }
-        let custom = HotkeyBinding(modifiers: 7, keyCode: 41)
+        let custom = HotkeyBinding(modifiers: UInt32(optionKey), keyCode: 41)
         defaults.set(custom.storedEntry, forKey: "hotkey.sixthTopLeft")
 
         let store = HotkeyStore(defaults: defaults)
@@ -70,7 +71,7 @@ final class RetiredSlotNamespaceTests: XCTestCase {
     func testOldQuarterSectionParksAndResetEntriesAreRemoved() {
         let (suite, defaults) = makeDefaults()
         defer { cleanup(suite) }
-        let binding = HotkeyBinding(modifiers: 3, keyCode: 4)
+        let binding = HotkeyBinding(modifiers: UInt32(optionKey), keyCode: 4)
         defaults.set(binding.storedEntry, forKey: "parkedHotkey.topLeft")
         defaults.set(binding.storedEntry, forKey: "resetBackupHotkey.leftHalf")
         defaults.set(binding.storedEntry, forKey: "parkedHotkey.bottomRight")
@@ -86,8 +87,8 @@ final class RetiredSlotNamespaceTests: XCTestCase {
     func testSecondRetirementRunIsANoOp() {
         let (suite, defaults) = makeDefaults()
         defer { cleanup(suite) }
-        let sixths = HotkeyBinding(modifiers: 5, keyCode: 6)
-        let unrelated = HotkeyBinding(modifiers: 7, keyCode: 8)
+        let sixths = HotkeyBinding(modifiers: UInt32(optionKey), keyCode: 6)
+        let unrelated = HotkeyBinding(modifiers: UInt32(cmdKey | optionKey), keyCode: 8)
         defaults.set(sixths.storedEntry, forKey: "hotkey.sixthTopLeft")
         defaults.set(unrelated.storedEntry, forKey: "hotkey.action.expand")
         defaults.set(sixths.storedEntry, forKey: "parkedHotkey.sixthTopLeft")
@@ -113,7 +114,7 @@ final class RetiredSlotNamespaceTests: XCTestCase {
     func testUnrelatedKeysSurviveRetirement() {
         let (suite, defaults) = makeDefaults()
         defer { cleanup(suite) }
-        let unrelated = HotkeyBinding(modifiers: 9, keyCode: 10)
+        let unrelated = HotkeyBinding(modifiers: UInt32(optionKey | shiftKey), keyCode: 10)
         defaults.set(unrelated.storedEntry, forKey: "hotkey.action.undo")
         defaults.set(unrelated.storedEntry, forKey: "parkedHotkey.sixthMiddle")
         defaults.set(unrelated.storedEntry, forKey: "resetBackupHotkey.action.expand")

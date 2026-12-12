@@ -2,15 +2,18 @@ import AppKit
 
 /// The Features tab: the optional behaviors that used to be unconditional,
 /// plus the one numeric setting, the tile gap.
-/// Owns its controls and writes the shared `AppSettings` directly; the
-/// shell forwards `onFeatureChange` so the delegate can push the settings
-/// that must land immediately (the title-bar tap and the tile gap).
-/// Every other switch is read live by the engine at its next use.
+/// Owns its controls and writes the shared `AppSettings` directly, then
+/// emits the resulting `FeatureSettings` snapshot. The shell forwards it
+/// so the delegate can push the settings that must land immediately (the
+/// title-bar tap, the tile gap, and the default layout of untouched
+/// canvases). Every other switch is read live by the engine at its next
+/// use.
 final class FeaturesTab: NSObject {
     private let settings: AppSettings
-    /// Fired after any control commits. The shell forwards it to the
-    /// delegate; tests use it to pin that a write happened once.
-    var onFeatureChange: (() -> Void)?
+    /// Fired with the persisted snapshot after any control commits. The
+    /// shell forwards it to the delegate; tests use it to pin that one
+    /// write happened and that it carries the control's value.
+    var onFeatureChange: ((FeatureSettings) -> Void)?
 
     private var titleBarCheckbox: NSButton!
     private var dragOutCheckbox: NSButton!
@@ -251,39 +254,45 @@ final class FeaturesTab: NSObject {
 
     // MARK: Actions
 
+    /// The controls write the store first, so the snapshot is exactly
+    /// what the engine's live reads will see on the next action.
+    private func emitChange() {
+        onFeatureChange?(settings.featureSettings)
+    }
+
     @objc private func titleBarToggled(_ sender: NSButton) {
         settings.titleBarDoubleClickExpand = sender.state == .on
-        onFeatureChange?()
+        emitChange()
     }
 
     @objc private func dragOutToggled(_ sender: NSButton) {
         settings.dragOutEnabled = sender.state == .on
-        onFeatureChange?()
+        emitChange()
     }
 
     @objc private func edgeResizeToggled(_ sender: NSButton) {
         settings.edgeResizeEnabled = sender.state == .on
-        onFeatureChange?()
+        emitChange()
     }
 
     @objc private func reflowToggled(_ sender: NSButton) {
         settings.reflowEnabled = sender.state == .on
         reflowDirectionPopup.isEnabled = settings.reflowEnabled
-        onFeatureChange?()
+        emitChange()
     }
 
     @objc private func reflowDirectionChanged(_ sender: NSPopUpButton) {
         let index = sender.indexOfSelectedItem
         guard ReflowDirection.allCases.indices.contains(index) else { return }
         settings.reflowDirection = ReflowDirection.allCases[index]
-        onFeatureChange?()
+        emitChange()
     }
 
     @objc private func defaultLayoutChanged(_ sender: NSPopUpButton) {
         let index = sender.indexOfSelectedItem
         guard LayoutKind.allCases.indices.contains(index) else { return }
         settings.defaultLayout = LayoutKind.allCases[index]
-        onFeatureChange?()
+        emitChange()
     }
 
     @objc private func windowGapChanged(_ sender: NSStepper) {
@@ -293,6 +302,6 @@ final class FeaturesTab: NSObject {
         settings.windowGap = CGFloat(value)
         sender.doubleValue = Double(settings.windowGap)
         windowGapValueLabel.stringValue = gapValueText(settings.windowGap)
-        onFeatureChange?()
+        emitChange()
     }
 }

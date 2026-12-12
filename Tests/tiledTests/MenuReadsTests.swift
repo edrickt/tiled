@@ -186,6 +186,34 @@ final class MenuReadsTests: XCTestCase {
             "an empty switched canvas keeps its layout with nothing focused")
     }
 
+    /// The expand row describes the menu's own canvas: a focused expanded
+    /// window on another display must not lend its state to this canvas's
+    /// rows.
+    func testExpandStateIsScopedToTheCanvasDescribed() {
+        let leftKey = TilingSpaceKey(screen: Self.left.id, space: nil)
+        let rightKey = TilingSpaceKey(screen: Self.right.id, space: nil)
+        let leftWindow = gateway.addWindow(
+            frame: CGRect(x: 100, y: 100, width: 800, height: 600))
+        gateway.focused = leftWindow
+        controller.handle(slot: .topLeft)
+        controller.handleExpandToggle()
+        let rightWindow = gateway.addWindow(
+            frame: CGRect(x: 1700, y: 100, width: 800, height: 600))
+        gateway.focused = rightWindow
+        controller.handle(slot: .topLeft)
+        controller.handleExpandToggle()
+
+        gateway.focused = rightWindow
+
+        XCTAssertEqual(
+            reads(for: leftKey).expandState, .expands,
+            "the focused window lives on the right, so the left row expands")
+        XCTAssertEqual(
+            reads(for: rightKey).expandState,
+            .returnsToSlot(.topLeft),
+            "the right canvas reports its own expanded window")
+    }
+
     func testOneDisplayWithTwoLayoutsOmitsTheLayoutFromItsHeader() {
         // A display can show an identified canvas and still keep a
         // withheld fallback holding windows. When the two canvases run

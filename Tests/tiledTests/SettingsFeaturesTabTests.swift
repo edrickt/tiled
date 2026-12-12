@@ -103,15 +103,18 @@ final class SettingsFeaturesTabTests: XCTestCase {
         let view = tab.build(size: NSSize(width: 440, height: 480))
         let gap = try XCTUnwrap(
             find(NSStepper.self, identifier: "feature-windowGap", in: view))
-        var changes = 0
-        tab.onFeatureChange = { changes += 1 }
+        var emitted: [FeatureSettings] = []
+        tab.onFeatureChange = { emitted.append($0) }
 
         gap.doubleValue = 12
         sendAction(of: gap)
 
         XCTAssertEqual(settings.windowGap, 12)
         XCTAssertEqual(gap.doubleValue, 12)
-        XCTAssertEqual(changes, 1)
+        XCTAssertEqual(emitted.count, 1)
+        XCTAssertEqual(
+            emitted.first?.windowGap, 12,
+            "the emitted snapshot carries the value the engine will read")
         XCTAssertTrue(
             allLabels(in: view).contains("12 pt"),
             "the row reads the gap beside the stepper")
@@ -138,7 +141,7 @@ final class SettingsFeaturesTabTests: XCTestCase {
         let titleBar = try XCTUnwrap(
             find(NSButton.self, identifier: "feature-titleBarDoubleClick", in: view))
         var changes = 0
-        tab.onFeatureChange = { changes += 1 }
+        tab.onFeatureChange = { _ in changes += 1 }
 
         titleBar.performClick(nil)
 
@@ -176,7 +179,7 @@ final class SettingsFeaturesTabTests: XCTestCase {
         let layout = try XCTUnwrap(
             find(NSPopUpButton.self, identifier: "feature-defaultLayout", in: view))
         var changes = 0
-        tab.onFeatureChange = { changes += 1 }
+        tab.onFeatureChange = { _ in changes += 1 }
 
         layout.selectItem(at: 1)
         sendAction(of: layout)
@@ -222,7 +225,11 @@ final class SettingsFeaturesTabTests: XCTestCase {
             defaults: defaults)
         defer { controller.close() }
         var changes = 0
-        controller.onFeaturesChange = { changes += 1 }
+        var emitted: FeatureSettings?
+        controller.onFeaturesChange = { features in
+            changes += 1
+            emitted = features
+        }
         controller.show(selecting: .features)
 
         let content = try XCTUnwrap(controller.window?.contentView)
@@ -232,6 +239,9 @@ final class SettingsFeaturesTabTests: XCTestCase {
 
         XCTAssertEqual(changes, 1)
         XCTAssertFalse(settings.titleBarDoubleClickExpand)
+        XCTAssertEqual(
+            emitted?.titleBarDoubleClickExpand, false,
+            "the shell forwards the snapshot the tab emitted")
         let tabs = try XCTUnwrap(find(NSTabView.self, in: content))
         XCTAssertEqual(
             tabs.selectedTabViewItem?.identifier as? String, "features")

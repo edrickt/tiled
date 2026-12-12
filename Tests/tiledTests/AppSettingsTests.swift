@@ -24,6 +24,75 @@ final class AppSettingsTests: XCTestCase {
         return (AppSettings(defaults: defaults), defaults)
     }
 
+    func testFeaturePolicyReadsTheSettingsStoreLive() {
+        let (settings, _) = makeSettings()
+        let policy = FeaturePolicy(settings: settings)
+
+        settings.reflowEnabled = false
+        settings.reflowDirection = .leftmost
+        settings.defaultLayout = .sixths
+        settings.windowGap = 12
+
+        XCTAssertFalse(policy.reflowEnabled())
+        XCTAssertEqual(policy.reflowDirection(), .leftmost)
+        XCTAssertEqual(policy.defaultLayout(), .sixths)
+        XCTAssertEqual(policy.windowGap(), 12)
+    }
+
+    /// The defaults live in one table: a fresh store, a bare policy, and
+    /// the tab's starting snapshot all agree.
+    func testFeatureSettingsDefaultsAreTheOneTable() {
+        let (settings, _) = makeSettings()
+
+        XCTAssertEqual(settings.featureSettings, .defaults)
+        XCTAssertEqual(FeaturePolicy().snapshot(), .defaults)
+        XCTAssertTrue(FeatureSettings.defaults.titleBarDoubleClickExpand)
+        XCTAssertTrue(FeatureSettings.defaults.reflowEnabled)
+        XCTAssertEqual(FeatureSettings.defaults.reflowDirection, .rightmost)
+        XCTAssertTrue(FeatureSettings.defaults.dragOutEnabled)
+        XCTAssertTrue(FeatureSettings.defaults.edgeResizeEnabled)
+        XCTAssertEqual(FeatureSettings.defaults.defaultLayout, .quarters)
+        XCTAssertEqual(FeatureSettings.defaults.windowGap, 0)
+    }
+
+    func testFeatureSettingsRoundTripsThroughTheStore() {
+        let (_, defaults) = makeSettings()
+        var features = FeatureSettings.defaults
+        features.titleBarDoubleClickExpand = false
+        features.reflowEnabled = false
+        features.reflowDirection = .leftmost
+        features.dragOutEnabled = false
+        features.edgeResizeEnabled = false
+        features.defaultLayout = .sixths
+        features.windowGap = 12
+
+        AppSettings(defaults: defaults).featureSettings = features
+
+        XCTAssertEqual(AppSettings(defaults: defaults).featureSettings, features)
+    }
+
+    /// The change plan names the immediate work and leaves the next-action
+    /// switches alone.
+    func testFeatureSettingsChangePlanNamesOnlyTheImmediateWork() {
+        let old = FeatureSettings.defaults
+        var next = old
+        XCTAssertFalse(next.changePlan(from: old).armsTitleBarGesture)
+        XCTAssertFalse(next.changePlan(from: old).rederivesGap)
+        XCTAssertFalse(next.changePlan(from: old).adoptsDefaultLayout)
+
+        next.titleBarDoubleClickExpand = false
+        next.windowGap = 4
+        next.defaultLayout = .sixths
+        let plan = next.changePlan(from: old)
+        XCTAssertTrue(plan.armsTitleBarGesture)
+        XCTAssertTrue(plan.rederivesGap)
+        XCTAssertTrue(plan.adoptsDefaultLayout)
+
+        XCTAssertTrue(
+            next.changePlan(from: nil).armsTitleBarGesture,
+            "the first push always arms the tap")
+    }
+
     func testIconVisibleByDefault() {
         let (settings, _) = makeSettings()
         XCTAssertFalse(settings.hideMenuBarIcon)

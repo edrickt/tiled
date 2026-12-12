@@ -49,6 +49,9 @@ final class TilingController {
     /// The user's optional-behavior switches, read live at each action so
     /// a Settings change applies without rebuilding the controller.
     private let features: FeaturePolicy
+    /// The snapshot the last Features push applied. Nil until the first
+    /// push, which must arm the title-bar tap regardless of the value.
+    private var appliedFeatures: FeatureSettings?
     /// Drag-end debounce scheduler for the tracker's drag-out loop.
     /// Injectable so tests fire drag ends without waiting on the runloop.
     private let scheduleDragEnd: DragTracker.DragEndScheduler
@@ -77,6 +80,9 @@ final class TilingController {
         cancelExpected: { [weak self] id in
             self?.tracker.cancelExpected(id)
         },
+        cancelCheck: { [weak self] id in
+            self?.register.cancelVerification(id)
+        },
         seedBaseline: { [weak self] id, target in
             self?.tracker.seedBaseline(id, target)
         },
@@ -102,7 +108,8 @@ final class TilingController {
             dragOutEnabled: { [weak self] in self?.features.dragOutEnabled() ?? true },
             edgeResizeEnabled: {
                 [weak self] in self?.features.edgeResizeEnabled() ?? true
-            }),
+            },
+            isExpanded: { [weak self] id in self?.isExpanded(id) ?? false }),
         gridProvider: DragTracker.GridProvider(
             grid: { [weak self] space in
                 guard let self else { return GridLayout() }
@@ -150,7 +157,8 @@ final class TilingController {
         preTileFrameOf: { [weak self] in self?.preTileFrame(of: $0) },
         refreshScreens: { [weak self] in self?.screenInventory?.invalidate() },
         defaultLayout: { [weak self] in self?.features.defaultLayout() ?? .fresh },
-        windowGap: { [weak self] in self?.features.windowGap() ?? 0 })
+        windowGap: { [weak self] in self?.features.windowGap() ?? 0 },
+        now: now)
     /// The controller-owned identity register: the id each handle wears,
     /// the allocator, the death clock, and pending convergence checks.
     /// Ownership is read through the directory, so the canvas records
@@ -403,23 +411,58 @@ final class TilingController {
         }
     }
 
-    /// Pushes the Features that must be applied immediately: the title-bar
-    /// tap the gateway arms, and the tile gap every canvas's rects derive
-    /// from. Reflow, drag-out, edge resizing, and the default layout read
-    /// their switches live at the next action, so they need no push.
-    func applyFeatures() {
-        gateway.setTitleBarDoubleClicksEnabled(
-            features.titleBarDoubleClickExpand())
+    /// Pushes one Features snapshot, or the policy's live value when the
+    /// caller has none. The change plan names the work a delta requires:
+    /// the title-bar tap the gateway arms, the tile gap every canvas's
+    /// rects derive from, and the default layout untouched canvases
+    /// follow. Reflow, drag-out, and edge resizing read their switches
+    /// live at the next action, so they need no push.
+    ///
+    /// A nil previous snapshot is the first push: the tap is armed
+    /// unconditionally, and a canvas holding a different gap than the
+    /// snapshot is re-derived. The snapshot from the Features tab is the
+    /// value the tab just persisted, so the engine's live reads agree
+    /// with it.
+    func applyFeatures(_ next: FeatureSettings? = nil) {
+        let settings = next ?? features.snapshot()
+        let plan = settings.changePlan(from: appliedFeatures)
+        if plan.armsTitleBarGesture {
+            gateway.setTitleBarDoubleClicksEnabled(
+                settings.titleBarDoubleClickExpand)
+        }
         // The gap is canvas geometry like the visible frame: a change must
         // land on the tiles already on screen, not wait for the next one.
-        // The live value is compared against what the canvases hold rather
-        // than a remembered copy, so the switch stays a live read and a
-        // canvas established since the last change costs nothing here.
-        let gap = features.windowGap()
-        let changed = directory.allKeys.contains { key in
+        // The stored gap is compared too, so a first push after a canvas
+        // was established catches a value that changed before it.
+        if plan.rederivesGap || canvasGapDiffers(from: settings.windowGap) {
+            windowGapChanged()
+        }
+        if plan.adoptsDefaultLayout {
+            adoptDefaultLayout(settings.defaultLayout)
+        }
+        appliedFeatures = settings
+    }
+
+    /// Whether any established canvas still holds a gap other than `gap`.
+    private func canvasGapDiffers(from gap: CGFloat) -> Bool {
+        directory.allKeys.contains { key in
             directory.storedCanvas(for: key)?.windowGap != gap
         }
-        if changed { windowGapChanged() }
+    }
+
+    /// An untouched canvas (empty, no explicit choice) follows a changed
+    /// default layout; one the user filled or switched keeps its own.
+    /// Nothing is written: the canvas has nothing on screen to move, and
+    /// the next tile request derives from the adopted layout.
+    private func adoptDefaultLayout(_ layout: LayoutKind) {
+        for key in directory.allKeys {
+            directory.modifyCanvas(key) { canvas in
+                guard !canvas.layoutChosen,
+                    canvas.holdsNothing(defaultLayout: layout)
+                else { return }
+                canvas.state.setLayout(layout)
+            }
+        }
     }
 
     /// Accessibility returned after a revoke while the app ran: the gateway
@@ -525,17 +568,33 @@ final class TilingController {
     private func focusedTarget()
         -> (handle: WindowHandle, liveID: WindowID?, key: TilingSpaceKey)?
     {
-        pruneDeadWindows()
         guard let handle = gateway.focusedWindow() else {
             dbg("no focused window")
             return nil
         }
+        // Resolve the canvas the request will act on, then probe only
+        // that canvas: the action cannot write another one, and a dead
+        // record elsewhere will be swept on its own action or the timer.
+        // The frame is read once for both the key and the prune.
+        let frame = gateway.frame(of: handle)
         let liveID = register.liveID(for: handle)
         let key = directory.keyForRequester(
             owned: liveID.flatMap { directory.owner(of: $0) },
+            frame: frame,
+            preTileFrame: liveID.flatMap { record(of: $0)?.preTileFrame })
+        pruneDeadWindows(on: [key])
+        return (handle, register.liveID(for: handle), key)
+    }
+
+    /// The canvas a handle's request belongs to, without pruning: an
+    /// owned canvas wins while its display is attached, else the live
+    /// frame's display, else the pre-tile frame's, else the focused one.
+    private func requestKey(for handle: WindowHandle) -> TilingSpaceKey {
+        let liveID = register.liveID(for: handle)
+        return directory.keyForRequester(
+            owned: liveID.flatMap { directory.owner(of: $0) },
             frame: gateway.frame(of: handle),
             preTileFrame: liveID.flatMap { record(of: $0)?.preTileFrame })
-        return (handle, liveID, key)
     }
 
     /// One slot-key request, answered with the one receipt every surface
@@ -560,11 +619,11 @@ final class TilingController {
         }
         // Claim only once the key has a slot in the requester's canvas:
         // an inert press must not hand a strange window to this canvas.
-        // `claim` reuses the id when the window's record already lives on
-        // this canvas, and releases a record left on an absent display's
-        // canvas when the request re-homes the window here.
-        let id = register.claim(target.handle, on: target.key)
-        return place(slot: slot, requester: target.handle, id: id, on: target.key)
+        // `stageClaim` leaves a record on another canvas live until the
+        // placement stands; a refusal aborts the staged id instead of
+        // destroying the old canvas.
+        let claim = register.stageClaim(target.handle, on: target.key)
+        return place(slot: slot, requester: target.handle, claim: claim, on: target.key)
     }
 
     /// The manage row's "Tile Focused Window Here": the row names a tiled
@@ -595,6 +654,13 @@ final class TilingController {
         // names. The row's captured key may be gone while its window is
         // still tiled on the re-keyed canvas, so ownership is re-resolved
         // before the slot is read.
+        // `focusedTarget` resolved the requester's canvas; the row's own
+        // canvas is a second write destination only when it is a
+        // different canvas (another display). Its dead records must be
+        // probed too; a same-canvas row was already swept.
+        if canvas != target.key {
+            pruneDeadWindows(on: [canvas])
+        }
         guard let rowCanvas = directory.owner(of: id) else {
             return tileHereNoLongerTiledReceipt(on: focusedTilingSpace)
         }
@@ -614,8 +680,9 @@ final class TilingController {
         // own canvas holds, so this is the slot-key body without a second
         // resolve (which would sweep liveness for every tiled record
         // again, right after the first sweep).
-        let id = register.claim(target.handle, on: target.key)
-        return place(slot: slot, requester: target.handle, id: id, on: rowCanvas)
+        let claim = register.stageClaim(target.handle, on: target.key)
+        return place(
+            slot: slot, requester: target.handle, claim: claim, on: rowCanvas)
     }
 
     /// The row answered because the window it names is no longer tiled.
@@ -635,15 +702,18 @@ final class TilingController {
     /// The old slot-request body: an expanded window comes back to earth,
     /// the canvas plans and settles, and the receipt names the result.
     private func place(
-        slot: Slot, requester handle: WindowHandle, id: WindowID, on key: TilingSpaceKey
+        slot: Slot, requester handle: WindowHandle,
+        claim: WindowRegister.StagedClaim, on key: TilingSpaceKey
     ) -> ActionReceipt {
+        let id = claim.id
         let hadSlot = directory.storedCanvas(for: key)?.state.slot(of: id) != nil
         let context = placementContext(for: key)
+        var createdRecord = false
         // An expanded window getting a slot hotkey comes back to earth
         // first: its own slot becomes the strict no-op below; a different
         // slot retiles from the collapsed state.
         let (collapse, outcome) = directory.withCanvas(key) { canvas in
-            canvas.attach(id, handle: handle)
+            createdRecord = canvas.attach(id, handle: handle)
             let collapse = canvas.isExpanded(id)
                 ? canvas.collapseExpanded(id, context: context)
                 : nil
@@ -662,7 +732,24 @@ final class TilingController {
             .noFrame, .switched, .alreadyInLayout:
             claimed = false
         }
-        if claimed { discardDeferredRestores(for: handle) }
+        if claimed {
+            register.commitStaged(claim)
+            discardDeferredRestores(for: handle)
+        } else {
+            register.abortStaged(claim)
+            if createdRecord {
+                // A record attached for a request that never committed is
+                // not ownership: the window was not tiled, and keeping the
+                // zero-frame record would make a later birth look like a
+                // duplicate and delay death cleanup. Drop it without a
+                // frame write.
+                let cleanup = placementContext(for: key)
+                directory.withCanvas(key) {
+                    $0.discard(window: id, context: cleanup)
+                }
+                register.forget(id)
+            }
+        }
         let collapsed = collapse != nil
         if case .alreadyTiled = outcome.result {
             // Already in that tile: a strict no-op; no state, error, or
@@ -693,8 +780,14 @@ final class TilingController {
     private func inertReceipt(
         key: SlotKey, layout: LayoutKind, on space: TilingSpaceKey
     ) -> ActionReceipt {
+        // The switch hotkey acts on the display under the cursor, not on
+        // the requester's canvas. Name it only when the two agree; from a
+        // background display the recovery is the menu row, or the press
+        // would switch a different screen.
+        let switchLabel = directory.cursorKey() == space
+            ? switchLayoutLabelProvider?() : nil
         let sentence = MenuText.inertSlotKeyAnnouncement(
-            key: key, layout: layout, switchLabel: switchLayoutLabelProvider?())
+            key: key, layout: layout, switchLabel: switchLabel)
         directory.withCanvas(space) {
             $0.error = nil
             $0.notice = sentence
@@ -710,8 +803,8 @@ final class TilingController {
     /// instead (see `handleSwitchLayout(to:)`).
     @discardableResult
     func handleSwitchLayout() -> ActionReceipt {
-        pruneDeadWindows()
         let space = directory.cursorKey()
+        pruneDeadWindows(on: [space])
         let target = canvas(for: space).state.layout.other
         return switchLayout(to: target, on: space)
     }
@@ -721,8 +814,9 @@ final class TilingController {
     /// focused canvas changed while the menu sat open.
     @discardableResult
     func handleSwitchLayout(to target: LayoutKind) -> ActionReceipt {
-        pruneDeadWindows()
-        return switchLayout(to: target, on: directory.focusedKey())
+        let space = directory.focusedKey()
+        pruneDeadWindows(on: [space])
+        return switchLayout(to: target, on: space)
     }
 
     /// One canvas switch: call, apply, refresh, answer. A refused restore
@@ -919,15 +1013,94 @@ final class TilingController {
         if !outcome.verify.isEmpty {
             scheduleVerification(of: outcome.verify, on: key)
         }
-        // Scheduled after the placement checks: a re-housed window that
-        // grew is in both lists, and the growth check must be the one the
-        // register keeps (a newer schedule supersedes the older).
+        if let plan = outcome.verifyMovePlan {
+            scheduleMovePlanVerification(plan, on: key)
+        }
+        // Scheduled after the placement and move checks: a re-housed
+        // window that grew is in both lists, and the growth check must be
+        // the one the register keeps (a newer schedule supersedes the
+        // older).
         for growth in outcome.verifyGrowth {
             scheduleGrowthVerification(growth, on: key)
         }
         for restore in outcome.verifyRestores {
             scheduleRestoreVerification(restore, on: key)
         }
+        // A drag-out dropped on another display writes against the drop
+        // canvas. When that write deferred, the entry belongs there: the
+        // origin's reassert would otherwise skip it forever. Mark the
+        // destination stale so its own swipe-back (or the next visible
+        // pass) reconciles it.
+        for (handle, restore) in outcome.deferredRestoresToFile {
+            guard let target = restore.space else { continue }
+            directory.withCanvas(target) {
+                $0.deferredRestores[handle] = restore
+            }
+            directory.markStale(target)
+        }
+    }
+
+    /// One check per move event. The anchor owns the pending entry, so a
+    /// newer action for that window supersedes the whole plan; the
+    /// closure itself reads every participant at fire time.
+    private func scheduleMovePlanVerification(
+        _ plan: TilingSpace.MovePlanVerification, on space: TilingSpaceKey
+    ) {
+        register.scheduleVerification(of: plan.anchor) { [weak self] in
+            self?.verifyMovePlan(plan, on: space)
+        }
+    }
+
+    /// Fires one move event's late check. A moved window keeps its record
+    /// and slot, so a silent ignore is narrated, never discarded: a
+    /// per-window rollback would strand the other side of a swap or
+    /// re-house. The occupancy stays where the event committed it, and
+    /// the menu names the window whose screen never agreed.
+    private func verifyMovePlan(
+        _ plan: TilingSpace.MovePlanVerification, on space: TilingSpaceKey
+    ) {
+        guard let errorSpace = directory.owner(of: plan.anchor),
+            let canvas = directory.storedCanvas(for: errorSpace),
+            canvas.state.slot(of: plan.anchor) == plan.anchorSlot
+        else { return }
+        var ignored: [WindowID] = []
+        for move in plan.moves {
+            guard directory.owner(of: move.window) == errorSpace,
+                canvas.state.slot(of: move.window) == move.to,
+                tracker.convergence(for: move.window) == .ignored
+            else { continue }
+            ignored.append(move.window)
+        }
+        guard !ignored.isEmpty else { return }
+        let names = ignored.compactMap { appName(for: $0) }
+        let announcement = names.count == ignored.count
+            ? (names.count == 1
+                ? MenuText.moveIgnoredAnnouncement(windowName: names[0])
+                : MenuText.moveIgnoredAnnouncement(count: names.count))
+            : MenuText.moveIgnoredAnnouncement(count: ignored.count)
+        // Clear the stale expectation and measure the next drag from the
+        // frame the app actually left the window at.
+        for window in ignored {
+            tracker.cancelExpected(window)
+            if let handle = directory.storedCanvas(for: errorSpace)?
+                .record(of: window)?.handle,
+                let live = gateway.frame(of: handle)
+            {
+                tracker.seedBaseline(window, live)
+            }
+        }
+        var hadError = false
+        directory.modifyCanvas(errorSpace) { canvas in
+            hadError = canvas.error != nil
+            if !hadError { canvas.error = announcement }
+        }
+        // Refresh first, exactly as the placement's late check does: the
+        // receipt must not be superseded by the change it causes.
+        onChange?()
+        onLateReceipt?(ActionReceipt(
+            canvas: errorSpace, performed: false,
+            notice: announcement, announcement: announcement))
+        dbg("verify move FAILED: silent ignore, left in its current tile")
     }
 
     /// Late check for one reflow survivor's growth: the window is still
@@ -1070,7 +1243,15 @@ final class TilingController {
             space: key,
             allocateID: { [weak self] handle in
                 guard let self else { return 0 }
-                return self.register.claim(handle, on: key)
+                return self.register.stageClaim(handle, on: key).id
+            },
+            commitID: { [weak self] id in
+                guard let self else { return }
+                self.register.commitStagedID(id)
+            },
+            discardID: { [weak self] id in
+                guard let self else { return }
+                self.register.abortStagedID(id)
             },
             discardDeferredRestores: { [weak self] handle in
                 self?.discardDeferredRestores(for: handle)
@@ -1143,6 +1324,10 @@ final class TilingController {
     private func applyAll(on space: TilingSpaceKey? = nil) {
         let keys: [TilingSpaceKey] =
             if let space { [space] } else { directory.visibleKeys() }
+        // One display-list refresh for the whole batch: every canvas in
+        // this pass derives from the same display set, so rebuilding the
+        // memo per canvas was pure WindowServer IPC.
+        directory.refreshFrames(keys)
         for key in keys {
             // The mark means "this canvas still owes a reassert", so it may
             // only be cleared by a reassert with real geometry to write
@@ -1152,7 +1337,7 @@ final class TilingController {
             let hasGeometry = directory.isDisplayAttached(key.screen)
                 && (directory.storedCanvas(for: key)?.visibleFrame)
                     .map { $0.width > 0 && $0.height > 0 } == true
-            directory.withCanvas(key) {
+            directory.withCanvas(key, refresh: false) {
                 $0.reassert(.grid, context: placementContext(for: key))
             }
             if hasGeometry {
@@ -1230,27 +1415,55 @@ final class TilingController {
     /// confirmed deaths prune: a busy app's unanswerable probe is unknown,
     /// and pruning on a maybe would untile a live window.
     ///
+    /// How much synchronous Accessibility time one prune may spend
+    /// probing tiled records. A responsive app answers in microseconds,
+    /// so a normal board is fully probed; one hung app's read can consume
+    /// its messaging timeout, and the remaining records then wait for the
+    /// next prune instead of stacking that timeout per window. Nothing is
+    /// lost: the death clock only starts for records actually probed, and
+    /// the next action or timer tick continues the sweep.
+    static let pruneProbeBudget: TimeInterval = 0.5
+
     /// The action path probes tiled records only: only they hold a slot a
     /// dead window could keep, and probing every adopted window (sheets,
     /// palettes, popovers, every birth) made hotkey latency grow with the
     /// number of open windows in the system instead of the layout. The
     /// prune timer's `allRecords` sweep still reclaims dead untiled
     /// records, where their only cost is memory.
-    func pruneDeadWindows(allRecords: Bool = false) {
+    ///
+    /// `on` scopes the sweep to the canvases the action resolves (plus
+    /// any undo destinations); nil is the timer's whole-table sweep.
+    func pruneDeadWindows(
+        allRecords: Bool = false, on keys: [TilingSpaceKey]? = nil
+    ) {
         pruneVanishedCanvases()
+        let probeKeys = keys ?? Array(directory.allCanvases.keys)
+        let deadline = uptime() + Self.pruneProbeBudget
+        var budgetSpent = false
         var dead: [(key: TilingSpaceKey, id: WindowID, handle: WindowHandle)] = []
-        for (key, canvas) in directory.allCanvases {
+        var probed: Set<WindowID> = []
+        search: for key in probeKeys {
+            guard let canvas = directory.storedCanvas(for: key) else { continue }
             let candidates: [WindowID] =
                 allRecords ? Array(canvas.records.keys) : canvas.state.tiledWindows
             for id in candidates {
-                guard let record = canvas.records[id],
-                    gateway.liveness(of: record.handle) == .dead
+                guard uptime() < deadline else {
+                    budgetSpent = true
+                    break search
+                }
+                guard let record = canvas.records[id] else { continue }
+                probed.insert(id)
+                guard gateway.liveness(of: record.handle) == .dead
                 else { continue }
                 dead.append((key, id, record.handle))
             }
         }
+        if budgetSpent {
+            dbg("prune: AX probe budget spent; remaining records wait for the next tick")
+        }
         let timestamp = now()
         let awake = uptime()
+        var confirmed: [TilingSpaceKey: [(id: WindowID, handle: WindowHandle)]] = [:]
         for entry in dead {
             let first = register.deathClock(entry.id, seenAt: awake)
             // A window the window server no longer lists is gone: that
@@ -1275,14 +1488,23 @@ final class TilingController {
             // Hand the element back to the adapter before the record
             // (the only holder of the handle) goes away.
             gateway.release(entry.handle)
-            let outcome = directory.withCanvas(entry.key) {
-                $0.release(window: entry.id, context: placementContext(for: entry.key))
+            confirmed[entry.key, default: []].append((entry.id, entry.handle))
+        }
+        for (key, entries) in confirmed {
+            let outcome = directory.withCanvas(key) {
+                $0.releaseAll(
+                    entries.map { $0.id },
+                    context: placementContext(for: key))
             }
-            apply(outcome, on: entry.key)
+            apply(outcome, on: key)
         }
         // A recovered probe or a vanished record clears the pending
-        // death: only windows still reading dead stay marked.
-        register.retainDeaths(only: Set(dead.map(\.id)))
+        // death: a window this sweep actually probed keeps its clock only
+        // if it still read dead. A window the budget or the canvas scope
+        // left unprobed keeps its clock untouched; clearing it here would
+        // restart the confirmation window for a death another action
+        // already observed.
+        register.retainDeaths(probed: probed, dead: Set(dead.map(\.id)))
     }
 
     /// Retires canvases whose Mission Control Space was deleted. The window
@@ -1331,10 +1553,11 @@ final class TilingController {
     /// actually restored without a refusal.
     @discardableResult
     func untileAll() -> ActionReceipt {
-        pruneDeadWindows()
         // Untile-all dissolves only the focused canvas: other displays
         // and Spaces keep their arrangements.
-        return untileAll(in: directory.focusedKey())
+        let space = directory.focusedKey()
+        pruneDeadWindows(on: [space])
+        return untileAll(in: space)
     }
 
     /// Dissolves one tiling canvas, leaving every other canvas alone.
@@ -1369,10 +1592,24 @@ final class TilingController {
         // Every other action prunes first: a window whose destroy report
         // has not arrived yet would otherwise be written by the reassert,
         // and the receipt would blame its app for a refusal about a window
-        // that no longer exists.
-        pruneDeadWindows()
+        // that no longer exists. The action only reasserts the focused
+        // canvas, so only that canvas's tiled records need the probe.
         let space = directory.focusedKey()
-        let restored = directory.storedCanvas(for: space)?.hasSplitterBackup == true
+        pruneDeadWindows(on: [space])
+        let canvas = directory.storedCanvas(for: space)
+        let restored = canvas?.hasSplitterBackup == true
+        // A default grid with no tiled windows has nothing to reset and
+        // nothing to park. The hotkey used to claim success here and leave
+        // a pointless backup behind, which also made the menu grow a
+        // "Restore Previous Splitters" row out of nowhere.
+        let hasTiledWindows = canvas?.state.tiledWindows.isEmpty == false
+        let hasCustomGrid = canvas.map { $0.grid != GridLayout() } ?? false
+        if !restored, !hasTiledWindows, !hasCustomGrid {
+            return receipt(
+                canvas: space, performed: false,
+                failure: nil, success: MenuText.splittersResetAnnouncement(),
+                noOp: MenuText.splittersNothingToDoAnnouncement())
+        }
         let outcome = directory.withCanvas(space) { canvas in
             if restored {
                 return canvas.restoreSplitters(context: placementContext(for: space))
@@ -1404,6 +1641,18 @@ final class TilingController {
             let key = directory.owner(of: id)
         else { return .expands }
         return directory.storedCanvas(for: key)?.expandToggleState(of: id) ?? .expands
+    }
+
+    /// The same answer scoped to one canvas: a menu describing a canvas
+    /// reports the toggle only when the focused window lives there, never
+    /// another canvas's expansion borrowed into this one's rows.
+    func focusedExpandState(on space: TilingSpaceKey) -> ExpandToggleState {
+        guard let handle = gateway.focusedWindow(),
+            let id = register.liveID(for: handle),
+            directory.owner(of: id) == space,
+            let canvas = directory.storedCanvas(for: space)
+        else { return .expands }
+        return canvas.expandToggleState(of: id)
     }
 
     /// Undoes the freshest destructive tiling action: a layout switch, an
@@ -1484,7 +1733,13 @@ final class TilingController {
     private func restoreChapter(
         _ chapter: TilingSpace.UndoChapter, on space: TilingSpaceKey
     ) -> ChapterRestoration {
-        pruneDeadWindows()
+        // The undo touches this canvas plus every canvas an entry names:
+        // probe just those, not the whole table.
+        var destinations: Set<TilingSpaceKey> = [space]
+        for entry in chapter.snapshot {
+            if let tagged = entry.space { destinations.insert(tagged) }
+        }
+        pruneDeadWindows(on: Array(destinations))
         directory.withCanvas(space) { $0.error = nil; $0.notice = nil }
         var failures: [String] = []
         var failedWindows: Set<WindowHandle> = []
@@ -1741,7 +1996,7 @@ final class TilingController {
         switch decision {
         case .resize(let id):
             guard let handle = handle(of: id) else { return }
-            let achieved = gateway.frame(of: handle)
+            let achieved = Self.readableFrame(gateway.frame(of: handle))
             // A fullscreen achieved frame on a plain tiled window is the
             // presentation mid-flight (a pending reassert armed before
             // the transition): reconciling splitters from it would
@@ -1799,6 +2054,19 @@ final class TilingController {
         }
         apply(outcome, on: key)
         onChange?()
+    }
+
+    /// A live frame that can be used as geometry. `.zero` is the pure
+    /// core's "no frame recorded" sentinel, and a non-finite or empty AX
+    /// answer is the same can't-judge: feeding either into the splitter
+    /// math clamps every edge to the minimum and corrupts the stored grid.
+    private static func readableFrame(_ frame: CGRect?) -> CGRect? {
+        guard let frame, frame != .zero,
+            frame.minX.isFinite, frame.minY.isFinite,
+            frame.width.isFinite, frame.height.isFinite,
+            frame.width > 0, frame.height > 0
+        else { return nil }
+        return frame
     }
 
     /// Whether `frame` covers any attached display's full frame: a native
@@ -1961,7 +2229,20 @@ final class TilingController {
     /// confirmation window. A live verdict leaves the ordinary prune
     /// cadence in charge. Called on the main thread by both adapters.
     private func windowDestroyed(_ handle: WindowHandle) {
-        guard let id = register.liveID(for: handle) else { return }
+        guard let id = register.liveID(for: handle) else {
+            // Untiled and evicted windows keep their adapter binding so a
+            // later undo/re-tile can reuse the handle. Once the element is
+            // destroyed, that binding is only a leak — but a display
+            // teardown can report the same element churn for a live,
+            // untiled window. Release only when the window server also
+            // says the window is gone; keep it on a teardown (`true`) or
+            // an unknown identity (nil).
+            if gateway.windowServerListing(of: handle) == false {
+                dbg("destroyed untracked handle: window server confirms the close; releasing")
+                gateway.release(handle)
+            }
+            return
+        }
         guard gateway.liveness(of: handle) == .dead else {
             dbg("destroyed win\(id): still live by the death standard; prune cadence decides")
             return
@@ -2077,10 +2358,25 @@ final class TilingController {
     /// applies here. Handles with no record (untiled births, released
     /// slots) fall through untouched.
     private func appTerminated(pid: pid_t, handles: [WindowHandle]) {
+        var byCanvas: [TilingSpaceKey: [(id: WindowID, handle: WindowHandle)]] = [:]
         for handle in handles {
-            guard let id = register.liveID(for: handle) else { continue }
-            dbg("terminated pid \(pid) win\(id): releasing slot now")
-            releaseDead(id: id, handle: handle)
+            guard let id = register.liveID(for: handle),
+                let key = directory.owner(of: id)
+            else { continue }
+            byCanvas[key, default: []].append((id, handle))
+        }
+        for (key, entries) in byCanvas {
+            for entry in entries {
+                dbg("terminated pid \(pid) win\(entry.id): releasing slot now")
+                discardDeferredRestores(for: entry.handle)
+                gateway.release(entry.handle)
+            }
+            let outcome = directory.withCanvas(key) {
+                $0.releaseAll(
+                    entries.map { $0.id },
+                    context: placementContext(for: key))
+            }
+            apply(outcome, on: key)
         }
         onChange?()
     }
@@ -2265,7 +2561,6 @@ final class TilingController {
     /// chapter.
     @discardableResult
     func handleEvict() -> ActionReceipt {
-        pruneDeadWindows()
         guard let handle = gateway.focusedWindow() else {
             dbg("no focused window for evict")
             return receipt(
@@ -2273,8 +2568,20 @@ final class TilingController {
                 failure: nil, success: MenuText.evictedAnnouncement(),
                 noOp: MenuText.noFocusedWindowAnnouncement())
         }
+        // Resolve the canvas first, then probe only its tiled records:
+        // eviction writes nowhere else.
+        let ownerKey = requestKey(for: handle)
+        pruneDeadWindows(on: [ownerKey])
         let liveID = register.liveID(for: handle)
         let key = liveID.flatMap { directory.owner(of: $0) } ?? directory.focusedKey()
+        guard directory.isDisplayAttached(key.screen) else {
+            let sentence = MenuText.windowOnDisconnectedDisplayAnnouncement()
+            directory.modifyCanvas(key) { $0.notice = sentence }
+            return receipt(
+                canvas: key, performed: false,
+                failure: sentence, success: MenuText.evictedAnnouncement(),
+                noOp: sentence)
+        }
         let id = liveID ?? register.claim(handle, on: key)
         // No pre-attach: a window with no slot is not tiled, and handing
         // it a record only for the eviction to find no slot would leave
@@ -2312,15 +2619,16 @@ final class TilingController {
     /// identifies the canvas the menu row acted on.
     @discardableResult
     func untile(window id: WindowID) -> ActionReceipt {
-        // Prune before resolving the window and focus: a confirmed dead
-        // handle is already untiled by the prune, so the receipt must not
-        // call that release a fresh success.
-        pruneDeadWindows()
         // Resolve focus before the action: an untile on another display or
         // Space must still know whether the canvas it touched was the
         // focused one when its refusal is spoken.
         let focusedBefore = directory.focusedKey()
         let key = directory.owner(of: id) ?? focusedBefore
+        // Prune before resolving the window and focus: a confirmed dead
+        // handle is already untiled by the prune, so the receipt must not
+        // call that release a fresh success. The action only writes the
+        // window's own canvas.
+        pruneDeadWindows(on: [key])
         let name = appName(for: id)
         guard directory.storedCanvas(for: key)?.state.slot(of: id) != nil else {
             // A true no-op leaves the canvas's notice and error alone: the
@@ -2330,6 +2638,19 @@ final class TilingController {
                 canvas: key, performed: false,
                 failure: nil, success: MenuText.untileWindowAnnouncement(windowName: name),
                 noOp: MenuText.nothingToUntileWindowAnnouncement())
+        }
+        guard directory.isDisplayAttached(key.screen) else {
+            // The record lives on a kept canvas whose display is gone.
+            // Writing the floating frame there defers forever and the OS
+            // has moved the window onto an attached display, so answer
+            // honestly instead of claiming a release that cannot land.
+            let sentence = MenuText.windowOnDisconnectedDisplayAnnouncement()
+            directory.modifyCanvas(key) { $0.notice = sentence }
+            return receipt(
+                canvas: key, performed: false,
+                failure: sentence,
+                success: MenuText.untileWindowAnnouncement(windowName: name),
+                noOp: sentence)
         }
         let refused = untile(window: id, reflowing: true)
         let error = directory.storedCanvas(for: key)?.error
@@ -2347,9 +2668,11 @@ final class TilingController {
     /// Returns whether the pre-tile restore was refused. Undo's
     /// preparatory untiles use this to fold a blocker's refusal into the
     /// chapter's story instead of letting a later success notice cover it.
+    /// The public untile and `restoreChapter` prune once at their entry;
+    /// this helper deliberately does not repeat the all-canvas liveness
+    /// sweep for every blocker.
     @discardableResult
     func untile(window id: WindowID, reflowing: Bool) -> Bool {
-        pruneDeadWindows()
         // The window's own canvas clears (not the focused one): menu
         // untile rows act on background displays and Spaces.
         let key = directory.owner(of: id) ?? directory.focusedKey()
@@ -2374,11 +2697,11 @@ final class TilingController {
     /// its tile. Returns the one receipt the menu and hotkey paths present.
     @discardableResult
     func handleExpandToggle() -> ActionReceipt {
-        pruneDeadWindows()
         guard let handle = gateway.focusedWindow() else {
             dbg("no focused window for expand toggle")
             return noFocusedWindowReceipt(on: directory.focusedKey())
         }
+        pruneDeadWindows(on: [requestKey(for: handle)])
         return expandToggle(handle)
     }
 
@@ -2387,23 +2710,21 @@ final class TilingController {
     /// one holding keyboard focus.
     @discardableResult
     func handleExpandToggle(for handle: WindowHandle) -> ActionReceipt {
-        pruneDeadWindows()
+        pruneDeadWindows(on: [requestKey(for: handle)])
         return expandToggle(handle)
     }
 
     private func expandToggle(_ handle: WindowHandle) -> ActionReceipt {
-        let liveID = register.liveID(for: handle)
         // A managed window keeps its owning canvas; an unmanaged one is
         // claimed by the canvas its frame sits on (else focused), exactly
         // like a slot request's requester.
-        let key = directory.keyForRequester(
-            owned: liveID.flatMap { directory.owner(of: $0) },
-            frame: gateway.frame(of: handle),
-            preTileFrame: liveID.flatMap { record(of: $0)?.preTileFrame })
-        let id = register.claim(handle, on: key)
+        let key = requestKey(for: handle)
+        let claim = register.stageClaim(handle, on: key)
+        let id = claim.id
         let wasExpanded = directory.storedCanvas(for: key)?.isExpanded(id) == true
+        var createdRecord = false
         let outcome = directory.withCanvas(key) { canvas in
-            canvas.attach(id, handle: handle)
+            createdRecord = canvas.attach(id, handle: handle)
             return canvas.expandToggle(
                 window: id, context: placementContext(for: key))
         }
@@ -2415,26 +2736,37 @@ final class TilingController {
         let expandedNow = directory.storedCanvas(for: key)?.isExpanded(id) == true
         switch outcome.result {
         case .placed:
+            register.commitStaged(claim)
             if expandedNow != wasExpanded { discardDeferredRestores(for: handle) }
         case .deferred:
+            register.commitStaged(claim)
             discardDeferredRestores(for: handle)
         case .refused, .alreadyTiled, .nothingToEvict, .expandRefused,
             .expandNoFrame, .expandBlocked, .noFrame, .switched, .alreadyInLayout:
-            break
+            register.abortStaged(claim)
+            if createdRecord, expandedNow == false {
+                let cleanup = placementContext(for: key)
+                directory.withCanvas(key) {
+                    $0.discard(window: id, context: cleanup)
+                }
+                register.forget(id)
+            }
         }
         onChange?()
         return expansionReceipt(outcome.result, on: key)
     }
 
-    /// Slot a window presents to the tracker: expanded windows read as
-    /// untiled, so the tracker never diff-resizes them into splitter
-    /// moves or drags them out.
+    /// Whether `id` is expanded on its owning canvas.
+    private func isExpanded(_ id: WindowID) -> Bool {
+        guard let key = directory.owner(of: id) else { return false }
+        return directory.storedCanvas(for: key)?.isExpanded(id) ?? false
+    }
+
+    /// Slot a window presents to the tracker: expanded windows keep their
+    /// slot so their frames stay tracked. The tracker knows they are
+    /// expanded and refuses to move a splitter or drag them out.
     private func trackedSlot(of id: WindowID) -> Slot? {
-        guard let key = directory.owner(of: id),
-            directory.storedCanvas(for: key)?.isExpanded(id) != true
-        else {
-            return nil
-        }
+        guard let key = directory.owner(of: id) else { return nil }
         return directory.storedCanvas(for: key)?.state.slot(of: id)
     }
 

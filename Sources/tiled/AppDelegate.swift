@@ -4,14 +4,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let gateway = LiveWindowGateway()
     private lazy var controller = TilingController(
         gateway: gateway,
-        features: FeaturePolicy(
-            titleBarDoubleClickExpand: { [weak self] in self?.settings.titleBarDoubleClickExpand ?? true },
-            reflowEnabled: { [weak self] in self?.settings.reflowEnabled ?? true },
-            reflowDirection: { [weak self] in self?.settings.reflowDirection ?? .rightmost },
-            dragOutEnabled: { [weak self] in self?.settings.dragOutEnabled ?? true },
-            edgeResizeEnabled: { [weak self] in self?.settings.edgeResizeEnabled ?? true },
-            defaultLayout: { [weak self] in self?.settings.defaultLayout ?? .fresh },
-            windowGap: { [weak self] in self?.settings.windowGap ?? 0 }),
+        features: FeaturePolicy(settings: settings),
         observeMouseUp: TilingController.observeLeftMouseUp,
         observeMouseDown: TilingController.observeLeftMouseDown,
         observeMouseDragged: TilingController.observeLeftMouseDragged,
@@ -297,6 +290,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// The status item is the only visible surface while the icon is
+    /// hidden. If the Settings fallback combo is cleared or loses
+    /// registration, nothing on screen can reopen Settings and the app
+    /// would keep tiling invisibly. Restore the icon and persist the
+    /// change so the recovery is real on the next launch too.
+    private func ensureSettingsRecoverySurface() {
+        guard settings.hideMenuBarIcon, let hotkeys else { return }
+        let label = hotkeyStore.registeredLabel(
+            for: .settings, failedActions: hotkeys.failedActions)
+        guard label == nil else { return }
+        settings.hideMenuBarIcon = false
+        menuBar.setIconHidden(false)
+        settingsController?.reloadValues()
+    }
+
     /// One observed trust flip while running. A revoke is remembered; the
     /// grant that follows rebuilds the AX plumbing the old grant armed. The
     /// first-ever grant is `start()`'s job, so a flip before the hotkey
@@ -409,19 +417,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self?.openAccessibilitySettings(nil)
             }
             controller.onHotkeysChange = { [weak self] in
-                self?.hotkeys?.reload()
+                guard let self else { return }
+                self.hotkeys?.reload()
+                self.ensureSettingsRecoverySurface()
                 // The labels ride in the snapshot, so a label-only remap
                 // is an ordinary diff and rebuilds without a force path.
-                self?.menuBar.refresh()
+                self.menuBar.refresh()
             }
-            // The Features tab writes AppSettings directly; the gateway is
-            // the one collaborator that must be told about the title-bar
-            // gesture immediately, and the tile gap re-derives the tiles
-            // already on screen. Reflow, drag-out, edge resizing, and the
-            // default layout read their switches live at the next action.
-            controller.onFeaturesChange = { [weak self] in
+            // The Features tab writes AppSettings and emits the snapshot.
+            // Apply the change plan: the gateway is told about the
+            // title-bar gesture immediately, the tile gap re-derives the
+            // tiles already on screen, and untouched canvases follow a
+            // changed default layout. Reflow, drag-out, and edge resizing
+            // read their switches live at the next action.
+            controller.onFeaturesChange = { [weak self] features in
                 guard let self else { return }
-                self.controller.applyFeatures()
+                self.controller.applyFeatures(features)
                 // The default layout can change the glyph or the menu's
                 // layout title for a canvas that has not been established
                 // yet; refresh now instead of waiting for the next cursor

@@ -48,6 +48,12 @@ struct FrameWriter {
     /// stale. Without this a pending convergence check judges a frame
     /// that never landed and can roll a correctly placed window back.
     private let cancelExpected: (WindowID) -> Void
+    /// Cancels a pending late verification for this window. Every write,
+    /// including a `.none` repair/expand and a deferred or skipped write,
+    /// supersedes the check armed by an older write: judging the older
+    /// placement against the newer write's silence is how a live tiled
+    /// window was being untiled 3.5 s later.
+    private let cancelCheck: (WindowID) -> Void
     /// Seeds the tracker's diff baseline for a write that lands nowhere:
     /// a deferral, a no-op skip, or a refusal. None of them arms an echo
     /// expectation, so without this a later one-tick drag diffs against a
@@ -62,6 +68,7 @@ struct FrameWriter {
         markStale: @escaping (TilingSpaceKey) -> Void,
         markExpected: @escaping (WindowID, CGRect) -> Void,
         cancelExpected: @escaping (WindowID) -> Void,
+        cancelCheck: @escaping (WindowID) -> Void = { _ in },
         seedBaseline: @escaping (WindowID, CGRect) -> Void,
         scheduleCheck: @escaping (WindowID, TilingSpaceKey) -> Void,
         log: @escaping (String) -> Void
@@ -71,6 +78,7 @@ struct FrameWriter {
         self.markStale = markStale
         self.markExpected = markExpected
         self.cancelExpected = cancelExpected
+        self.cancelCheck = cancelCheck
         self.seedBaseline = seedBaseline
         self.scheduleCheck = scheduleCheck
         self.log = log
@@ -103,6 +111,12 @@ struct FrameWriter {
         _ id: WindowID, handle: WindowHandle, to target: CGRect,
         bounds: CGRect, on space: TilingSpaceKey, check: Check
     ) -> (result: Result, applied: CGRect?) {
+        // Any write supersedes the check an older write armed for this
+        // window, whatever this write's outcome. A `.none` expand/repair
+        // that quietly replaces the placement target must not leave the
+        // placement check judging the new write, and a deferred/skipped/
+        // refused write must not let an older target be rolled back.
+        cancelCheck(id)
         // A write to a canvas the user cannot see waits for the swipe
         // back: sizing an off-Space window can pull it onto the visible
         // Space. The mark re-asserts the canvas later.

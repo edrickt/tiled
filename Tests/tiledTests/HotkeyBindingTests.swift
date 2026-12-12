@@ -210,6 +210,47 @@ final class HotkeyBindingTests: XCTestCase {
 
     /// macOS owns these combos: no Tiled action may take ⌘Q or ⌘Tab away
     /// from the whole system, even from a hand-edited store.
+    /// A global hotkey needs at least one of ⌃⌥⌘. Shift alone is ordinary
+    /// uppercase typing, and a modifierless key is never a shortcut.
+    func testGlobalBindingRequiresANonShiftModifier() {
+        XCTAssertTrue(
+            HotkeyBinding(modifiers: 0, keyCode: nil).isRegisterable,
+            "disabled is valid")
+        XCTAssertFalse(
+            HotkeyBinding(modifiers: UInt32(shiftKey), keyCode: UInt32(kVK_ANSI_U))
+                .isRegisterable)
+        XCTAssertFalse(
+            HotkeyBinding(modifiers: 0, keyCode: UInt32(kVK_ANSI_U))
+                .isRegisterable)
+        XCTAssertTrue(
+            HotkeyBinding(modifiers: UInt32(optionKey | shiftKey), keyCode: UInt32(kVK_ANSI_U))
+                .isRegisterable)
+    }
+
+    func testStoredModifierlessBindingFallsBackToDefault() {
+        let store = makeStore()
+        store.set(
+            HotkeyBinding(modifiers: 0, keyCode: UInt32(kVK_ANSI_U)),
+            for: .topLeft)
+        XCTAssertEqual(
+            store.binding(for: .topLeft), HotkeyStore.defaultBinding(for: .topLeft),
+            "a hand-edited modifierless entry never registers a bare key")
+    }
+
+    func testApplyRefusesUnusableCombos() {
+        let store = makeStore()
+        let old = store.binding(for: .topLeft)
+        for candidate in [
+            HotkeyBinding(modifiers: UInt32(shiftKey), keyCode: UInt32(kVK_ANSI_U)),
+            HotkeyBinding(modifiers: 0, keyCode: UInt32(kVK_ANSI_U)),
+        ] {
+            XCTAssertEqual(
+                store.apply(candidate, for: .topLeft), .unusable,
+                "\(candidate.label ?? "combo") is not a global shortcut")
+            XCTAssertEqual(store.binding(for: .topLeft), old)
+        }
+    }
+
     func testApplyRefusesSystemReservedCombos() {
         let store = makeStore()
         let old = store.binding(for: .topLeft)

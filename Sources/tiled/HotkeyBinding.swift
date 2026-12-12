@@ -124,6 +124,19 @@ struct HotkeyBinding: Equatable {
         }
     }
 
+    /// Whether this binding may be registered as a global hotkey. Disabled
+    /// is valid. An enabled binding needs at least one of ⌃⌥⌘: a lone
+    /// shift is ordinary uppercase typing, and a modifierless key is never
+    /// a global shortcut. Reserved system/app-shell combos are excluded.
+    /// This is the one predicate every load, record, and park path uses.
+    var isRegisterable: Bool {
+        guard keyCode != nil else { return true }
+        guard modifiers & UInt32(controlKey | optionKey | cmdKey) != 0 else {
+            return false
+        }
+        return !isSystemReserved
+    }
+
     /// Display label, e.g. "⌥⇧U" or "⌃⌥⇧⌘F5". nil when disabled.
     /// Modifiers always render in ⌃⌥⇧⌘ order.
     var label: String? {
@@ -297,6 +310,9 @@ final class HotkeyStore {
         /// The combo belongs to macOS or the app shell (⌘Q, ⌘Tab,
         /// Spotlight, Mission Control): no Tiled action may take it.
         case reserved
+        /// The combo is not a registerable global shortcut: an enabled
+        /// binding needs at least one of ⌃⌥⌘. Shift alone is typing.
+        case unusable
     }
     private let defaults: UserDefaults
     private static let prefix = "hotkey."
@@ -325,7 +341,7 @@ final class HotkeyStore {
     func binding(for action: HotkeyAction) -> HotkeyBinding {
         guard let dict = defaults.dictionary(forKey: Self.key(for: action)),
             let binding = HotkeyBinding(storedEntry: dict),
-            !binding.isSystemReserved
+            binding.isRegisterable
         else { return Self.defaultBinding(for: action) }
         return binding
     }
@@ -375,7 +391,9 @@ final class HotkeyStore {
     /// Disabled bindings never collide.
     @discardableResult
     func apply(_ candidate: HotkeyBinding, for action: HotkeyAction) -> ApplyResult {
-        guard !candidate.isSystemReserved else { return .reserved }
+        guard candidate.isRegisterable else {
+            return candidate.isSystemReserved ? .reserved : .unusable
+        }
         let clashes = duplicates(of: candidate, ignoring: action)
         guard clashes.isEmpty else { return .duplicate(actions: clashes) }
         set(candidate, for: action)

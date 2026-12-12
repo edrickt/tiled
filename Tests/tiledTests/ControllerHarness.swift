@@ -127,6 +127,7 @@ final class ControllerHarness {
         let values = ScreenValues(screens)
         let dragEnd = dragEndLog
         let verify = verifyLog
+        let serverPoll = serverPollLog
         let prune = pruneLog
         let cursor = cursorLog
         screenValues = values

@@ -232,7 +232,8 @@ tell you which app took it.
   the windows and the previous layout.
   A canvas keeps its layout when the board empties. New canvases start in
   the default layout chosen in Settings → Features (Quarters unless changed);
-  canvases already on screen keep their stored layout, and a slot key never
+  a canvas the user filled or switched keeps that layout, while an
+  untouched canvas follows a changed default. A slot key never
   switches: a key with no slot in the active layout is inert and says where
   it belongs. The menu names the effect and how to undo it ("Switched to
   Sixths · 3 windows untiled. Undo from the Tiled menu.").
@@ -309,7 +310,8 @@ when the focused canvas has no tiled windows and no parked backup.
 Settings → Features turns Tiled's optional behaviors on or off and sets the
 window gap. Every setting takes effect immediately except Default layout,
 which seeds canvases created after the change and the next launch; a canvas
-already on screen keeps its stored layout.
+the user filled or switched keeps its stored layout, while an untouched one
+follows a changed default.
 
 - **Double-click a title bar to expand.** Off hands the double-click back to
   the app and macOS. The Expand to Fill Screen shortcut still works.
@@ -323,7 +325,8 @@ already on screen keeps its stored layout.
   both sides can grow** chooses which neighbour wins: Rightmost (default) or
   Leftmost.
 - **Default layout.** Quarters (default) or Sixths for new canvases and the
-  next launch. Canvases already on screen keep theirs.
+  next launch. A canvas the user filled or switched keeps its layout; an
+  untouched canvas follows the new default.
 - **Window gap.** How many points of empty space each tiled window keeps on
   every side, 0–24 (0, the default, leaves the tiles flush). The strip is
   the same around a tile: two neighbours end up one gap apart, and a tile

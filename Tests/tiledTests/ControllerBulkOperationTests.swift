@@ -412,8 +412,9 @@ final class ControllerBulkOperationTests: XCTestCase {
         XCTAssertEqual(
             canvas.error,
             "Couldn't restore \u{201C}TestApp\u{201D}: it may still be sitting in its old tile.")
-        XCTAssertNil(canvas.state.slot(of: 1),
-            "slot released even though the frame restore was refused")
+        XCTAssertEqual(
+            canvas.state.slot(of: 1), .topLeft,
+            "the refused window keeps the slot it visibly holds")
     }
 
     func testUntileAllWithRefusedRestoresReportsPlural() {
@@ -674,13 +675,23 @@ final class ControllerBulkOperationTests: XCTestCase {
     func testResetSplittersPrunesADeadWindowInsteadOfBlamingItsApp() {
         let handle = harness.addFocusedWindow()
         controller.handle(slot: .topLeft)
+        let survivor = harness.addFocusedWindow(
+            frame: CGRect(x: 900, y: 0, width: 700, height: 500))
+        controller.handle(slot: .topRight)
         gateway.kill(handle)
 
         let receipt = controller.resetOrRestoreSplitters()
 
-        XCTAssertTrue(canvas.state.occupants.isEmpty, "the dead window released its slot")
-        XCTAssertNil(canvas.error, "no app was falsely accused")
-        XCTAssertTrue(receipt.performed)
+        XCTAssertEqual(
+            canvas.state.occupants.count, 1,
+            "the dead window released its slot; the live window remains")
+        XCTAssertNil(
+            canvas.error,
+            "no app was falsely accused, got: \(String(describing: canvas.error))")
+        XCTAssertTrue(receipt.performed, "a live occupant still has splitters to reset")
+        XCTAssertEqual(
+            canvas.state.occupant(of: .topRight),
+            controller.registeredID(for: survivor))
     }
 
     func testResetOrRestoreSplittersReportsARefusalAsNotPerformed() {
@@ -1021,6 +1032,37 @@ final class ControllerBulkOperationTests: XCTestCase {
         XCTAssertNil(canvas.state.slot(of: 2))
     }
 
+    func testAppTerminationReleasesTheWholeAppInOneReflowAndChapter() {
+        // Three tiled windows of one app: the two left-column sixths and
+        // the middle third. Releasing the two left windows one at a time
+        // never lets the middle third merge into a whole slot; releasing
+        // the set frees the column together, so the middle third grows
+        // into the left two-thirds and one chapter covers it.
+        let a = harness.addFocusedWindow()
+        controller.handle(slot: .sixthTopLeft)
+        let b = harness.addFocusedWindow(frame: CGRect(x: 0, y: 300, width: 400, height: 300))
+        controller.handle(slot: .sixthBottomLeft)
+        let c = harness.addFocusedWindow(frame: CGRect(x: 500, y: 0, width: 400, height: 600))
+        controller.handle(slot: .sixthMiddle)
+
+        // Only the two left windows die: the middle third survives and
+        // grows into the freed column.
+        harness.gateway.simulateAppTerminated(
+            pid: 4242, killing: [a, b])
+
+        XCTAssertNil(canvas.state.slot(of: 1))
+        XCTAssertNil(canvas.state.slot(of: 2))
+        XCTAssertEqual(
+            canvas.state.slot(of: 3), .sixthsLeftTwoThirds,
+            "the survivor absorbs the whole freed column once")
+        XCTAssertEqual(
+            canvas.undoStack.count, 1,
+            "one termination is one reflow chapter")
+        XCTAssertEqual(
+            harness.gateway.frame(of: c), expectedRect(.sixthsLeftTwoThirds, for: c),
+            "the survivor takes the grown slot's frame")
+    }
+
     func testAppTerminationLeavesUntiledBirthsAlone() {
         // Untiled windows have no slot to free: the termination pass
         // releases records only, and a birth the user never tiled just
@@ -1032,7 +1074,9 @@ final class ControllerBulkOperationTests: XCTestCase {
         gateway.simulateAppTerminated(pid: 4242, killing: [handle, untiled])
 
         XCTAssertTrue(canvas.state.occupants.isEmpty, "the tiled slot freed")
-        XCTAssertTrue(gateway.releaseCalls.isEmpty, "nothing else held a seam handle")
+        XCTAssertEqual(
+            gateway.releaseCalls, [handle],
+            "the tiled handle is handed back; the untiled birth is not touched")
     }
 
     func testPruneReleasesAClosedWindowOnItsFirstDeadReading() {

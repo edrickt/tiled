@@ -99,6 +99,11 @@ enum MenuModel {
         /// and the ordinary diff rebuilds the menu.
         var labels: [HotkeyAction: String] = [:]
 
+        /// Whether the canvas's stored fractions differ from the defaults.
+        /// The reset row still applies with no tiled windows, because a
+        /// splitter choice survives an empty board.
+        var hasCustomSplitters: Bool = false
+
         func label(for action: HotkeyAction) -> String? {
             labels[action]
         }
@@ -245,7 +250,7 @@ enum MenuModel {
             let hasWindowRows = !snapshot.tiledWindows.isEmpty
             let hasFocusedCanvasRows =
                 snapshot.canUndoDisplacement || snapshot.untileCount > 0
-                || snapshot.hasSplitterBackup
+                || snapshot.hasSplitterBackup || snapshot.hasCustomSplitters
             if hasWindowRows || hasFocusedCanvasRows {
                 items.append(.separator())
             }
@@ -271,9 +276,11 @@ enum MenuModel {
                         }
                     }
                     // Defensive: windows whose section key mismatched
-                    // (stale snapshot) still render rather than vanish.
+                    // (stale snapshot) still render rather than vanish. A
+                    // nil-screen row consumed by a nil-keyed section must
+                    // not be appended twice.
                     for window in snapshot.tiledWindows
-                    where !(window.screen.map(sectionKeys.contains) ?? false) {
+                    where !sectionKeys.contains(window.screen) {
                         items.append(windowItem(window, snapshot))
                     }
                 }
@@ -299,7 +306,9 @@ enum MenuModel {
                     title: MenuText.untileAllTitle(count: snapshot.untileCount),
                     action: .untileAll))
             }
-            if snapshot.untileCount > 0 || snapshot.hasSplitterBackup {
+            if snapshot.untileCount > 0 || snapshot.hasSplitterBackup
+                || snapshot.hasCustomSplitters
+            {
                 // A reset needs a tiled edge to move; a parked backup is a
                 // live one-step receipt, so its restore row survives
                 // Untile All exactly as the undo row does.
@@ -377,6 +386,7 @@ extension MenuModel.Snapshot {
             displacedCount: reads.canvas.displacedCount,
             untileCount: reads.canvas.tiledCount,
             monitorSections: presentation.sections,
-            labels: reads.labels)
+            labels: reads.labels,
+            hasCustomSplitters: reads.canvas.grid != GridLayout())
     }
 }

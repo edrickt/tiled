@@ -83,7 +83,8 @@ final class ShortcutPark {
     /// and may legitimately hold a disabled action.
     func binding(for action: HotkeyAction, kind: ParkKind) -> HotkeyBinding? {
         guard let entry = store.dictionary(forKey: key(for: action, kind: kind)),
-              let binding = HotkeyBinding(storedEntry: entry)
+              let binding = HotkeyBinding(storedEntry: entry),
+              binding.isRegisterable
         else { return nil }
         if kind == .section, binding.keyCode == nil { return nil }
         return binding

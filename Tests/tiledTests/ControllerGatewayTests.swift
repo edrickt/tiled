@@ -1,3 +1,4 @@
+import AppKit
 import XCTest
 @testable import tiled
 
@@ -247,6 +248,9 @@ final class ControllerGatewayTests: XCTestCase {
         gateway.focused = handle
         controller.handle(slot: .topLeft)
         let tiledFrame = gateway.frame(of: handle)!
+        // The hand is on the title bar for the whole tick stream.
+        controller.mousePressed(
+            at: CGPoint(x: tiledFrame.midX, y: tiledFrame.midY))
 
         gateway.simulateChange(handle, to: tiledFrame) // echo seed
         var mid = tiledFrame
@@ -257,6 +261,9 @@ final class ControllerGatewayTests: XCTestCase {
         far.origin.x += dx
         far.origin.y += dy
         gateway.simulateChange(handle, to: far)
+        // The hand releases: the fallback debounce below is the missed-
+        // mouse-up path, not a covered held pause.
+        controller.mouseLifted()
         dragEndFires.last?()
         return (handle, tiledFrame, far)
     }
@@ -1049,6 +1056,17 @@ final class ControllerGatewayTests: XCTestCase {
         XCTAssertEqual(gateway.livenessProbes.count, 1, "one prune, not two")
     }
 
+    func testUntileProbesEachTiledRecordOnce() {
+        let handle = harness.addFocusedWindow()
+        controller.handle(slot: .topLeft)
+        let id = controller.registeredID(for: handle)!
+        gateway.resetLivenessProbes()
+
+        controller.untile(window: id)
+
+        XCTAssertEqual(gateway.livenessProbes.count, 1, "one prune, not two")
+    }
+
     func testTileHereProbesEachTiledRecordOnce() {
         let handle = harness.addFocusedWindow()
         controller.handle(slot: .topLeft)
@@ -1074,6 +1092,23 @@ final class ControllerGatewayTests: XCTestCase {
         let tiledFrame = gateway.frame(of: handle)!
         gateway.simulateChange(handle, to: tiledFrame) // echo converges
         XCTAssertFalse(verifyFires.isEmpty, "placements schedule a check")
+
+        verifyFires.last?()
+
+        XCTAssertEqual(canvas.state.slot(of: 1), .topLeft)
+        XCTAssertNil(canvas.error)
+    }
+
+    /// The fake can deliver the app's echo as part of the write, so a
+    /// test exercises the whole write -> echo -> late-check loop without
+    /// hand-driving an intermediate frame.
+    func testAHarnessEchoSettlesThePlacementWithoutASecondWrite() {
+        gateway.echoesWrites = true
+        let handle = harness.addFocusedWindow()
+        controller.handle(slot: .topLeft)
+        XCTAssertEqual(
+            gateway.writes.filter { $0.handle == handle }.count, 1,
+            "one placement write, echoed by the fake")
 
         verifyFires.last?()
 
@@ -1116,24 +1151,151 @@ final class ControllerGatewayTests: XCTestCase {
     }
 
     func testNewerPlacementSupersedesItsVerification() {
-        // A second placement cancels the first check: the stale fire
-        // never runs in production, and the window keeps its new tile.
-        // Firing the current (second) check rolls back the ignored
-        // second write instead; each check judges only its own write.
+        // A second placement cancels the first check. A move of an
+        // already-tiled requester is not a first placement, so the safe
+        // late check is none at all: the superseded closure must judge
+        // nothing rather than discard the window's new tile.
         let handle = gateway.addWindow(frame: CGRect(x: 0, y: 0, width: 800, height: 600))
         gateway.focused = handle
         gateway.silentIgnore.insert(handle)
         controller.handle(slot: .topLeft)
         XCTAssertEqual(verifyFires.count, 1)
+        XCTAssertEqual(canvas.state.slot(of: 1), .topLeft)
         controller.handle(slot: .topRight)
         XCTAssertEqual(verifyCancels, 1, "the first check was superseded")
         XCTAssertEqual(
             canvas.state.slot(of: 1), .topRight,
-            "the superseded check rolls back nothing")
+            "the second placement commits")
         verifyFires.last?()
-        XCTAssertNil(
-            canvas.state.slot(of: 1),
-            "the second check judges the second (also ignored) write")
+        XCTAssertEqual(
+            canvas.state.slot(of: 1), .topRight,
+            "a superseded first-placement check cannot roll back the move")
+    }
+
+    func testAnExpandCancelsThePendingPlacementCheck() {
+        // Tile a silently ignoring window (its placement check is
+        // pending), then expand it. The expand write is a `.none` repair:
+        // it supersedes the placement check. Firing the older closure must
+        // judge nothing instead of untiling the window.
+        let handle = gateway.addWindow(frame: CGRect(x: 0, y: 0, width: 800, height: 600))
+        gateway.focused = handle
+        gateway.silentIgnore.insert(handle)
+        controller.handle(slot: .topLeft)
+        XCTAssertEqual(canvas.state.slot(of: 1), .topLeft)
+        XCTAssertFalse(verifyFires.isEmpty)
+
+        controller.handleExpandToggle()
+        XCTAssertTrue(canvas.isExpanded(1))
+
+        for fire in verifyFires { fire() }
+
+        XCTAssertEqual(canvas.state.slot(of: 1), .topLeft, "the tile survives")
+        XCTAssertTrue(canvas.isExpanded(1), "the expansion survives")
+    }
+
+    func testAReassertSilentIgnoreDoesNotDiscardTheTile() {
+        // A display change reasserts every occupant. Its writes are
+        // repairs, not placements: an app that answers with silent
+        // success must not schedule the placement rollback that would
+        // untile a window the user still sees on its tile.
+        let handle = harness.addFocusedWindow()
+        controller.handle(slot: .topLeft)
+        var resized = Self.screen
+        resized = ScreenInfo(
+            id: resized.id,
+            frame: CGRect(x: 0, y: 0, width: 1600, height: 1000),
+            visibleFrame: CGRect(x: 0, y: 0, width: 1600, height: 1000),
+            name: resized.name,
+            displayID: resized.displayID)
+        harness.screens = [resized]
+        harness.verifyFires.removeAll()
+        gateway.silentIgnore.insert(handle)
+
+        NotificationCenter.default.post(
+            name: NSApplication.didChangeScreenParametersNotification,
+            object: nil)
+
+        XCTAssertTrue(harness.verifyFires.isEmpty, "a repair schedules no placement check")
+        XCTAssertEqual(canvas.state.slot(of: 1), .topLeft, "the tile survives")
+    }
+
+    func testASwapWithOneSilentIgnoreKeepsBothWindowsTiled() {
+        // A swap schedules no per-window discard. One participant's app
+        // ignores its move; the other side must not be stranded by a
+        // half-rollback that releases only the ignored window.
+        let a = harness.addFocusedWindow()
+        controller.handle(slot: .topLeft)
+        let b = harness.addFocusedWindow(frame: CGRect(x: 900, y: 0, width: 800, height: 600))
+        controller.handle(slot: .topRight)
+        gateway.silentIgnore.insert(a)
+        harness.verifyFires.removeAll()
+
+        gateway.focused = b
+        controller.handle(slot: .topLeft)
+
+        XCTAssertEqual(canvas.state.slot(of: controller.registeredID(for: b)!), .topLeft)
+        XCTAssertEqual(canvas.state.slot(of: controller.registeredID(for: a)!), .topRight)
+        for fire in harness.verifyFires { fire() }
+        XCTAssertEqual(
+            canvas.state.slot(of: controller.registeredID(for: b)!), .topLeft,
+            "the requester stays in the swapped tile")
+        XCTAssertEqual(
+            canvas.state.slot(of: controller.registeredID(for: a)!), .topRight,
+            "the ignored displaced window stays tiled")
+    }
+
+    /// A swap's silent ignore is narrated as one plan, not rolled back
+    /// per window: both participants stay tiled in their swapped slots.
+    func testASwapSilentIgnoreNarratesWithoutDiscardingEitherSide() {
+        let a = harness.addFocusedWindow()
+        controller.handle(slot: .topLeft)
+        let b = harness.addFocusedWindow(frame: CGRect(x: 900, y: 0, width: 800, height: 600))
+        controller.handle(slot: .topRight)
+        gateway.silentIgnore.insert(a)
+        harness.verifyFires.removeAll()
+        var late: ActionReceipt?
+        controller.onLateReceipt = { late = $0 }
+
+        gateway.focused = b
+        controller.handle(slot: .topLeft)
+        for fire in harness.verifyFires { fire() }
+
+        XCTAssertEqual(
+            late?.announcement,
+            "TestApp couldn't move: the app ignored the resize.",
+            "the ignored participant is named")
+        XCTAssertFalse(late?.performed ?? true)
+        XCTAssertEqual(
+            canvas.state.slot(of: controller.registeredID(for: b)!), .topLeft,
+            "the requester keeps the swapped tile")
+        XCTAssertEqual(
+            canvas.state.slot(of: controller.registeredID(for: a)!), .topRight,
+            "the ignored window is not discarded from its new tile")
+    }
+
+    /// A moved requester with a prior slot is a plan, not a first
+    /// placement: a silent ignore is narrated and the new tile survives.
+    func testAMovedRequesterSilentIgnoreIsNarratedWithoutADiscard() {
+        let handle = harness.addFocusedWindow()
+        controller.handle(slot: .topLeft)
+        gateway.silentIgnore.insert(handle)
+        harness.verifyFires.removeAll()
+        var late: ActionReceipt?
+        controller.onLateReceipt = { late = $0 }
+
+        controller.handle(slot: .topRight)
+        for fire in harness.verifyFires { fire() }
+
+        XCTAssertEqual(
+            late?.announcement,
+            "TestApp couldn't move: the app ignored the resize.")
+        XCTAssertEqual(
+            canvas.state.slot(of: controller.registeredID(for: handle)!),
+            .topRight,
+            "the moved window keeps the slot the event committed")
+        XCTAssertEqual(
+            canvas.error, late?.announcement,
+            "the canvas carries the same sentence as the receipt")
     }
 
     func testInertSlotKeyChangesNothingAndNamesItsLayout() {

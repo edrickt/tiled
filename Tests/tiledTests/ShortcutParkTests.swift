@@ -8,7 +8,9 @@ import XCTest
 /// skipped or fixpoint-demoted snapshot entry stays in the backup for the
 /// next press instead of vanishing.
 final class ShortcutParkTests: XCTestCase {
-    private func binding(keyCode: Int, modifiers: UInt32 = 0) -> HotkeyBinding {
+    private func binding(
+        keyCode: Int, modifiers: UInt32 = UInt32(optionKey)
+    ) -> HotkeyBinding {
         HotkeyBinding(modifiers: modifiers, keyCode: UInt32(keyCode))
     }
 

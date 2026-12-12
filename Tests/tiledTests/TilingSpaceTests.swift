@@ -842,6 +842,86 @@ final class TilingSpaceTests: XCTestCase {
             "the menu renders the canvas notice, not only the receipt")
     }
 
+    /// A moved requester has a prior tile: the plan schedules one
+    /// narration check for the event, never the first-placement discard
+    /// that would release a home slot.
+    func testAMovedRequesterPlansANarrationCheckNotADiscard() {
+        let a = harness.addWindow()
+        harness.apply(slot: .topLeft, requester: a)
+
+        let outcome = harness.apply(slot: .topRight, requester: a)
+
+        XCTAssertTrue(outcome.verify.isEmpty, "a move is not a first placement")
+        XCTAssertEqual(outcome.verifyMovePlan?.anchor, a)
+        XCTAssertEqual(
+            outcome.verifyMovePlan?.moves,
+            [TilingSpace.MoveVerification(
+                window: a, from: .topLeft, to: .topRight)])
+        XCTAssertEqual(space.state.slot(of: a), .topRight)
+    }
+
+    /// A swap moves two windows: one plan covers both sides, so a silent
+    /// ignore in either is narrated without discarding the other.
+    func testASwapPlansOneCheckCoveringBothSides() {
+        let a = harness.addWindow()
+        harness.apply(slot: .topLeft, requester: a)
+        let b = harness.addWindow()
+        harness.apply(slot: .topRight, requester: b)
+
+        let outcome = harness.apply(slot: .topLeft, requester: b)
+
+        XCTAssertTrue(outcome.verify.isEmpty, "no per-window destructive check")
+        XCTAssertEqual(outcome.verifyMovePlan?.anchor, b)
+        XCTAssertEqual(
+            Set(outcome.verifyMovePlan?.moves ?? []),
+            Set([
+                TilingSpace.MoveVerification(
+                    window: b, from: .topRight, to: .topLeft),
+                TilingSpace.MoveVerification(
+                    window: a, from: .topLeft, to: .topRight),
+            ]))
+    }
+
+    /// A re-housed victim moved even though the requester was a first
+    /// tiling: its move joins the plan (anchored on the victim, since the
+    /// requester still owns its own first-placement check).
+    func testARehousePlansTheVictimsMoveUnderTheVictimsAnchor() {
+        let third = harness.addWindow()
+        harness.apply(slot: .sixthLeft, requester: third)
+        let fresh = harness.addWindow()
+
+        let outcome = harness.apply(slot: .sixthTopLeft, requester: fresh)
+
+        XCTAssertEqual(outcome.verify, [fresh], "the requester is a first placement")
+        XCTAssertEqual(outcome.verifyMovePlan?.anchor, third)
+        XCTAssertEqual(
+            outcome.verifyMovePlan?.moves,
+            [TilingSpace.MoveVerification(
+                window: third, from: .sixthLeft, to: .sixthBottomLeft)])
+        XCTAssertEqual(space.state.slot(of: third), .sixthBottomLeft)
+    }
+
+    /// A deferred placement's landing write can be silently ignored too:
+    /// the swipe-back reconcile reads the applied frame back and
+    /// narrates the ignore instead of claiming the slot landed.
+    func testADeferredPlacementSilentIgnoreIsNarratedOnReturn() {
+        let id = harness.addWindow()
+        harness.canvasVisible = false
+        harness.apply(slot: .topLeft, requester: id)
+        harness.canvasVisible = true
+        harness.gateway.silentIgnore.insert(harness.handle(of: id)!)
+
+        space.reassert(.grid, context: context())
+
+        XCTAssertEqual(
+            space.error,
+            MenuText.moveIgnoredAnnouncement(windowName: "TestApp"),
+            "the ignored landing write is named, not silently claimed")
+        XCTAssertEqual(
+            space.state.slot(of: id), .topLeft,
+            "the deferred request's own state was already committed")
+    }
+
     // MARK: Silent-ignore verification (TE-02)
 
     /// A reflow survivor's growth is written through the shared policy
@@ -978,9 +1058,11 @@ final class TilingSpaceTests: XCTestCase {
             "the one-tick short drag is tracked after the skipped reflow write")
     }
 
-    func testUntileRefusedRestoreReportsAndStillReleases() {
+    func testUntileRefusedRestoreKeepsTheSlotAndDoesNotReflow() {
         let a = harness.addWindow()
+        let b = harness.addWindow()
         harness.apply(slot: .topLeft, requester: a)
+        harness.apply(slot: .bottomLeft, requester: b)
         harness.gateway.refuseNextWrites(harness.handle(of: a)!)
 
         space.untile(window: a, reflowing: true, context: context())
@@ -988,8 +1070,13 @@ final class TilingSpaceTests: XCTestCase {
         XCTAssertEqual(
             space.error,
             "Couldn't restore \u{201C}TestApp\u{201D}: it may still be sitting in its old tile.")
-        XCTAssertNil(space.state.slot(of: a), "slot released even though the restore was refused")
-        XCTAssertNil(space.records[a])
+        XCTAssertEqual(
+            space.state.slot(of: a), .topLeft,
+            "a refused restore keeps the slot the window visibly holds")
+        XCTAssertNotNil(space.records[a], "the record stays with the occupied slot")
+        XCTAssertEqual(
+            space.state.slot(of: b), .bottomLeft,
+            "no survivor grows into cells the stranded window still occupies")
     }
 
     func testUntileFromDragLeavesTheDropAndReflows() {
@@ -1013,6 +1100,49 @@ final class TilingSpaceTests: XCTestCase {
         XCTAssertEqual(space.state.slot(of: a), .sixthLeft, "the freed cells reflow")
         XCTAssertEqual(outcome.forget, [b])
         XCTAssertNil(space.error)
+    }
+
+    /// A drop that ranged onto another display files its deferred restore
+    /// on that canvas: the origin must not keep it (its own reassert skips
+    /// another canvas's entry) or the frame would never land.
+    func testACrossCanvasDeferredDragOutFilesTheRestoreOnItsTarget() {
+        let id = harness.addWindow()
+        harness.apply(slot: .topLeft, requester: id)
+        harness.canvasVisible = false
+        let other = TilingSpaceKey(
+            screen: ScreenID(rawValue: 99), space: SpaceID(rawValue: 9))
+        let placement = TilingSpace.DragOutPlacement(
+            target: CGRect(x: 10, y: 10, width: 400, height: 300),
+            bounds: CGRect(x: 0, y: 0, width: 800, height: 600),
+            space: other)
+
+        let outcome = space.untileFromDrag(
+            window: id, context: context(), placement: placement)
+
+        XCTAssertTrue(
+            space.deferredRestores.isEmpty,
+            "the origin keeps no restore belonging to another canvas")
+        XCTAssertEqual(
+            outcome.deferredRestoresToFile.values.first?.space, other,
+            "the entry names the canvas whose reassert owns the write")
+    }
+
+    func testRefusedDragOutDropWritesNoSurvivorGrowth() {
+        let a = harness.addWindow()
+        let b = harness.addWindow()
+        harness.apply(slot: .sixthTopLeft, requester: a)
+        harness.apply(slot: .sixthBottomLeft, requester: b)
+        harness.gateway.refuseNextWrites(harness.handle(of: b)!)
+
+        space.untileFromDrag(window: b, context: context())
+
+        XCTAssertNil(space.state.slot(of: b), "the drag left the slot")
+        XCTAssertEqual(
+            space.state.slot(of: a), .sixthTopLeft,
+            "no survivor grows into cells the dropped window may still cover")
+        XCTAssertEqual(
+            space.error,
+            "Couldn't restore \u{201C}TestApp\u{201D}: it may still be sitting in its old tile.")
     }
 
     func testRefusedReflowRollsTheSurvivorBackAndReports() {
@@ -2329,7 +2459,7 @@ final class TilingSpaceTests: XCTestCase {
     /// board is empty.
     func testHoldsNothingTreatsTheConfiguredDefaultLayoutAsNoChoice() {
         var canvas = TilingSpace()
-        canvas.state.setLayout(.sixths)
+        canvas.adoptLayout(.sixths)
 
         XCTAssertTrue(
             canvas.holdsNothing(defaultLayout: .sixths),
@@ -2338,7 +2468,7 @@ final class TilingSpaceTests: XCTestCase {
             canvas.holdsNothing(defaultLayout: .quarters),
             "a non-default layout is content")
 
-        canvas.state.setLayout(.quarters)
+        canvas.adoptLayout(.quarters)
         XCTAssertFalse(
             canvas.holdsNothing(defaultLayout: .sixths),
             "an explicit switch away from the default is still content")

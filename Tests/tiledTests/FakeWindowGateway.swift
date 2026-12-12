@@ -100,6 +100,12 @@ final class FakeWindowGateway: WindowGateway {
     /// `refuseNextWrites` can only target the first.
     var willWrite: ((WindowHandle) -> Void)?
 
+    /// When true, a landed write delivers the app's change notification
+    /// synchronously, the way a real app echoes its applied frame. Off by
+    /// default so suites can inspect the pending expectation before they
+    /// decide whether the app converged or ignored.
+    var echoesWrites = false
+
     @discardableResult
     func setFrame(_ handle: WindowHandle, to frame: CGRect) -> Bool {
         willWrite?(handle)
@@ -126,6 +132,14 @@ final class FakeWindowGateway: WindowGateway {
         window.frame = writtenFrame(handle, frame)
         windows[handle] = window
         writes.append((handle, window.frame))
+        if echoesWrites {
+            // A real app posts a move notification for the frame it
+            // applied. Off by default: most suites drive each echo
+            // explicitly so they can inspect the pending expectation
+            // first; a suite that wants the whole write/echo loop sets
+            // this before acting.
+            changeHandlers[handle]?()
+        }
         return true
     }
 

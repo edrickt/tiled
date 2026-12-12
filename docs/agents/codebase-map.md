@@ -1,6 +1,6 @@
 # tiled codebase map
 
-Verified against `8c52750` (2026-12-11). Native macOS window manager: a SwiftPM executable (`main.swift` -> `AppDelegate`) that tiles windows into quarters or sixths with global hotkeys; the abstraction to learn first is the canvas (`TilingSpace`), one display's one Mission Control Space, driven by `TilingController` through the `WindowGateway` seam.
+Verified against `651517e` (2026-12-12). Native macOS window manager: a SwiftPM executable (`main.swift` -> `AppDelegate`) that tiles windows into quarters or sixths with global hotkeys; the abstraction to learn first is the canvas (`TilingSpace`), one display's one Mission Control Space, driven by `TilingController` through the `WindowGateway` seam.
 
 Maintenance: after adding, moving, or deleting a source file, update the File index and bump `Verified against` to the commit you checked.
 
@@ -50,7 +50,7 @@ Maintenance: after adding, moving, or deleting a source file, update the File in
 | Shortcut recorder UI | `Sources/tiled/RecorderButton.swift:11`, `Sources/tiled/HotkeyRecorder.swift:12`, `Sources/tiled/SlotPreviewView.swift:11` |
 | Launch and permission flow | `Sources/tiled/AppDelegate.swift:3`, `Sources/tiled/AppLaunchPlan.swift:5`, `Sources/tiled/PermissionWindowController.swift:12` |
 | Receipts and notices | `Sources/tiled/ActionReceipt.swift:8`, `Sources/tiled/NoticePresentation.swift:6`, `Sources/tiled/ShortcutNotice.swift:10` |
-| App settings defaults | `Sources/tiled/AppSettings.swift:5`, `Sources/tiled/FeaturePolicy.swift:1` |
+| App settings defaults | `Sources/tiled/FeatureSettings.swift:11`, `Sources/tiled/AppSettings.swift:50`, `Sources/tiled/FeaturePolicy.swift:11` |
 | Focus memo and activation helper | `Sources/tiled/FocusMemo.swift:9`, `Sources/tiled/NSApplication+Activate.swift` |
 | Window close and slot release | `Sources/tiled/TilingController.swift` (`windowDestroyed`, `pruneDeadWindows`), `Sources/tiled/WindowGateway.swift` (`windowServerListing(of:)`), `Sources/tiled/LiveWindowGateway.swift` (`windowServerListing`, `listedWindowNumbers`, `adopt`) |
 
@@ -72,7 +72,7 @@ Maintenance: after adding, moving, or deleting a source file, update the File in
 
 **Change the settings window or shortcut editor.** Read `Sources/tiled/SettingsWindowController.swift` (shell and tab ownership) plus the one tab file, and `Sources/tiled/RecorderButton.swift` plus `Sources/tiled/SlotPreviewView.swift` for the editor controls. Test with `swift test --filter SettingsShortcutsRebuildTests`, then `make check`.
 
-**Add or change a Features switch.** Read `Sources/tiled/AppSettings.swift` (persistence and defaults), `Sources/tiled/FeaturePolicy.swift` (live reads), and `Sources/tiled/SettingsFeaturesTab.swift` (row and action). Gate the behavior where it is decided — reflow in `TilingSpace`, drag-out/resizing in `DragTracker`, the title-bar tap in `LiveWindowGateway`, default layout in `CanvasDirectory`, the tile gap in `GridLayout.rect(for:in:gap:)` — and wire the production policy in `AppDelegate`. The window gap is the one setting that is canvas geometry rather than a switch consulted at a decision point: it lands on every canvas at the funnel (`CanvasDirectory.withCanvas`), which is why `TilingController.applyFeatures` re-derives the tiles already on screen when it changes. Test with `swift test --filter SettingsFeaturesTabTests` plus the owning engine suite, then `make check`.
+**Add or change a Features switch.** Read `Sources/tiled/FeatureSettings.swift` (the one snapshot, default table, and change plan), `Sources/tiled/AppSettings.swift` (persistence), `Sources/tiled/FeaturePolicy.swift` (live reads), and `Sources/tiled/SettingsFeaturesTab.swift` (row and action). Gate the behavior where it is decided — reflow in `TilingSpace`, drag-out/resizing in `DragTracker`, the title-bar tap in `LiveWindowGateway`, default layout in `CanvasDirectory`, the tile gap in `GridLayout.rect(for:in:gap:)` — and wire the production policy in `AppDelegate`. The window gap is the one setting that is canvas geometry rather than a switch consulted at a decision point: it lands on every canvas at the funnel (`CanvasDirectory.withCanvas`), which is why `TilingController.applyFeatures` re-derives the tiles already on screen when it changes; a default-layout change likewise adopts only canvases that never made a choice. Test with `swift test --filter SettingsFeaturesTabTests` plus the owning engine suite, then `make check`.
 
 **Change the settings window or shortcut editor.** Read `Sources/tiled/SettingsWindowController.swift` (shell and tab ownership) plus the one tab file, and `Sources/tiled/RecorderButton.swift` plus `Sources/tiled/SlotPreviewView.swift` for the editor controls. Test with `swift test --filter SettingsShortcutsRebuildTests`, then `make check`.
 
@@ -80,7 +80,7 @@ Maintenance: after adding, moving, or deleting a source file, update the File in
 
 ## Tests
 
-Suites live in `Tests/tiledTests/` (84 files, 1351 tests on the current tree). The hermetic suite needs no AX grant, no display, and no runloop; it drives the engine through `FakeWindowGateway.swift`, `TilingSpaceHarness.swift`, and `ControllerHarness.swift`, with `LiveGatewayFakes.swift` covering the live adapter's hermetic seam.
+Suites live in `Tests/tiledTests/` (85 files, 1396 tests on the current tree). The hermetic suite needs no AX grant, no display, and no runloop; it drives the engine through `FakeWindowGateway.swift`, `TilingSpaceHarness.swift`, and `ControllerHarness.swift`, with `LiveGatewayFakes.swift` covering the live adapter's hermetic seam.
 
 | Layer | Suites |
 |---|---|
@@ -134,7 +134,8 @@ Suites live in `Tests/tiledTests/` (84 files, 1351 tests on the current tree). T
 - `ExpandToggleState.swift`: what the focused window's expand toggle means right now.
 - `FocusMemo.swift`: short-lived focused-window memo for one menu pass.
 - `FrameWriter.swift`: the one frame-write policy: skip, defer off-Space, echo, converge.
-- `FeaturePolicy.swift`: live closures for the Features switches, read at each action.
+- `FeaturePolicy.swift`: live closures for the Features switches, read at each action; `snapshot()` collapses them to one value.
+- `FeatureSettings.swift`: the one Features-switch snapshot, default table, and immediate-change plan.
 - `HotkeyAction.swift`: hotkey action identity (slot keys plus app actions) and conflict helpers.
 - `HotkeyActionRouter.swift`: exhaustive action-to-performer routing plus the live `AppHotkeyPerformer`.
 - `HotkeyBinding.swift`: binding value, stored form, labels, and `HotkeyStore` persistence and defaults.
@@ -142,6 +143,7 @@ Suites live in `Tests/tiledTests/` (84 files, 1351 tests on the current tree). T
 - `HotkeyService.swift`: global-hotkey registration lifecycle over an injected registrar; Carbon adapter.
 - `Layout.swift`: `LayoutKind`, `Slot`, cell and edge geometry, `GridLayout` rect math, `TilingState`.
 - `LiveWindowGateway.swift`: AX adapter: element registry, observers, liveness, writes, Spaces, window creation.
+- `LivenessCache.swift`: short-lived cache of successful `.alive` liveness answers, never dead/unknown.
 - `MenuBarPresenter.swift`: status item and NSMenu: snapshot diffing, menu construction, show and hide.
 - `MenuModel.swift`: platform-free menu structure and item actions.
 - `MenuReads.swift`: one scoped read of the state the menu describes.

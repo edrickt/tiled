@@ -545,6 +545,45 @@ final class DisplayIdentityTests: XCTestCase {
         XCTAssertEqual(gateway.frame(of: rightHandle), tiled)
     }
 
+    /// A refused re-home must leave the absent display's canvas intact:
+    /// staging the new id and releasing the old record only after the new
+    /// placement stands is what prevents a failed request from destroying
+    /// a tile the window still owns.
+    func testRefusedRehomeKeepsTheAbsentCanvassTile() {
+        var current = [Self.left, Self.right]
+        let gateway = FakeWindowGateway()
+        let controller = makeController(gateway: gateway, screens: { current })
+        let absent = TilingSpaceKey(screen: Self.right.id, space: nil)
+
+        let rightHandle = addWindow(
+            CGRect(x: 2000, y: 100, width: 800, height: 600), to: gateway)
+        controller.handle(slot: .topLeft)
+        let oldID = rightHandle.id
+        XCTAssertEqual(
+            controller.canvas(for: absent).state.occupant(of: .topLeft), oldID)
+
+        current = [Self.left]
+        screenChange()
+        gateway.simulateChange(
+            rightHandle, to: CGRect(x: 300, y: 100, width: 800, height: 600))
+        gateway.focused = rightHandle
+        gateway.refuseNextWrites(rightHandle)
+
+        let receipt = controller.handle(slot: .topRight)
+
+        XCTAssertFalse(receipt.performed, "the refused request did not perform")
+        XCTAssertEqual(
+            controller.canvas(for: absent).state.occupant(of: .topLeft), oldID,
+            "the old canvas keeps the tile the window still owns")
+        XCTAssertEqual(
+            controller.registeredID(for: rightHandle), oldID,
+            "the handle still names the old record")
+        XCTAssertNil(
+            controller.canvas(for: TilingSpaceKey(screen: Self.left.id, space: nil))
+                .state.occupant(of: .topRight),
+            "the refused request committed nothing on the attached canvas")
+    }
+
     /// The absent canvas's other windows stay listed so they are reachable
     /// until the display returns, and the canvas keeps its state for replug.
     func testManageListKeepsWindowsOfAnUnpluggedDisplayReachable() {
@@ -566,7 +605,20 @@ final class DisplayIdentityTests: XCTestCase {
         XCTAssertEqual(rows.first?.screenName, "Disconnected display")
 
         let receipt = controller.untile(window: id)
-        XCTAssertTrue(receipt.performed, "its row can untile it")
+        XCTAssertFalse(
+            receipt.performed,
+            "a disconnected display's window cannot be untiled yet")
+        XCTAssertEqual(
+            receipt.announcement,
+            MenuText.windowOnDisconnectedDisplayAnnouncement())
+        XCTAssertEqual(
+            controller.canvas(for: absent).state.slot(of: id), .topLeft,
+            "the slot stays until its display returns")
+
+        current = [Self.left, Self.right]
+        screenChange()
+        let retry = controller.untile(window: id)
+        XCTAssertTrue(retry.performed, "after replug the row can untile it")
         XCTAssertNil(controller.canvas(for: absent).state.slot(of: id))
         XCTAssertTrue(controller.tiledWindowsInfo.isEmpty)
     }
