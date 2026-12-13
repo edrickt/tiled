@@ -1112,6 +1112,32 @@ final class LiveWindowGateway: WindowGateway {
             && abs(a.height - b.height) <= churnTolerance
     }
 
+    /// The largest height a tab bar plus one character line can add.
+    /// Terminal's tab bar is system-sized; 80pt leaves room for a large
+    /// font while keeping a general resize from reading as a tab change.
+    private static let tabBarHeightAllowance: CGFloat = 80
+    /// A tab-bar change never moves the window's screen top-left; the
+    /// width may absorb the app's character-cell rounding.
+    private static let tabBarWidthTolerance: CGFloat = 8
+
+    /// Whether `new` is `old` with a tab bar appearing or disappearing:
+    /// the same screen top-left, nearly the same width, and a small
+    /// height change. Terminal represents each tab as its own window and
+    /// shows one at a time, so opening the first tab reveals a new window
+    /// with a new window-server id and grows it for the tab bar. The id
+    /// and frame both change; only this shape identifies the same
+    /// terminal window. The caller must have proved the held element
+    /// stale, so a live window that merely moved its top edge never
+    /// matches.
+    static func framesFormTabBarChange(_ old: CGRect, _ new: CGRect) -> Bool {
+        guard abs(new.minX - old.minX) <= churnTolerance,
+            abs(new.maxY - old.maxY) <= churnTolerance,
+            abs(new.width - old.width) <= tabBarWidthTolerance
+        else { return false }
+        let delta = abs(new.height - old.height)
+        return delta > churnTolerance && delta <= tabBarHeightAllowance
+    }
+
     func observe(
         _ handle: WindowHandle, onChange: @escaping () -> Void,
         onDestroyed: @escaping () -> Void
@@ -1462,32 +1488,74 @@ final class LiveWindowGateway: WindowGateway {
         return observedElements.contains { CFEqual($0, element) }
     }
 
-    /// The observed handle a newborn element churns from, if any: an
-    /// observed window of the same pid whose last-read frame matches the
-    /// newborn's, and whose held element the app no longer lists. That
-    /// triple is a tab switch (Terminal replaces its window element on
-    /// every switch while still reporting one window), never a new
-    /// window: the caller adopts instead of birthing, or every switch
-    /// forges a second identity for the tile. A held element the app
-    /// still lists is a live window (a Firefox tab tear-off shares the
-    /// source frame mid-drag), so it never matches — that window is still
-    /// a birth. When several candidates match, the closest frame wins and
-    // exact ties break to the smallest handle id, so the adoption never
-    /// depends on Dictionary iteration order. Internal so the rule is
-    /// pinned without an Accessibility grant.
+    /// The observed handle a newborn element churns from, if any.
+    ///
+    /// The window server's id is the window's identity: an observed
+    /// window of the same pid that names the newborn's id is the same
+    /// window under a replaced element, even when the frame moved — a
+    /// Terminal tab bar appearing grows the window in the same gesture
+    /// that replaces the element. That match is conclusive, so it needs
+    /// no frame or app-list evidence.
+    ///
+    /// Without an id match, the frame rule applies: an observed window
+    /// whose last-read frame matches the newborn's, and whose held
+    /// element the app no longer lists. That triple is a tab switch
+    /// (Terminal replaces its window element on every switch while still
+    /// reporting one window), never a new window: the caller adopts
+    /// instead of birthing, or every switch forges a second identity for
+    /// the tile. A held element the app still lists is a live window (a
+    /// Firefox tab tear-off shares the source frame mid-drag), so it
+    /// never matches — that window is still a birth. The same stale gate
+    /// admits a tab-bar frame change (`framesFormTabBarChange`): Terminal
+    /// shows one tab window at a time, and opening the first tab reveals
+    /// a new window, with a new id, grown for the tab bar. When several
+    /// candidates match, the closest frame wins and exact ties break to
+    /// the smallest handle id, so the adoption never depends on
+    /// Dictionary iteration order. Internal so the rule is pinned
+    /// without an Accessibility grant.
     static func churnedHandle(
-        frame: CGRect, listed: [AXUIElement],
+        frame: CGRect?, windowNumber: CGWindowID? = nil, listed: [AXUIElement],
         candidates: [WindowHandle: WindowBinding]
     ) -> WindowHandle? {
+        // The id is conclusive: two windows never share one. Prefer the
+        // oldest handle when an earlier fork left two bindings for the
+        // same window, so the record-bearing identity is the one kept.
+        if let windowNumber {
+            let inherited = candidates
+                .filter { $0.value.windowNumber == windowNumber }
+                .keys
+                .sorted(by: { $0.id < $1.id })
+                .first
+            if let inherited {
+                if ProcessInfo.processInfo.environment["TILED_DEBUG"] == "1" {
+                    NSLog(
+                        "Tiled: [DEBUG-churn] id=%u chosen=%d",
+                        windowNumber, inherited.id)
+                }
+                return inherited
+            }
+        }
         var best: WindowHandle?
         var bestDistance = CGFloat.greatestFiniteMagnitude
         for handle in candidates.keys.sorted(by: { $0.id < $1.id }) {
             guard let binding = candidates[handle],
                 let held = binding.element,
                 let base = binding.lastFrame,
-                Self.churnFramesClose(base, frame),
+                let frame,
                 !listed.contains(where: { CFEqual($0, held) })
             else { continue }
+            let sameFrame = Self.churnFramesClose(base, frame)
+            let tabChange = Self.framesFormTabBarChange(base, frame)
+            guard sameFrame || tabChange else { continue }
+            // Both ids readable and different: a different window, even
+            // when it answers at the same frame. A tab-bar change is the
+            // exception: Terminal shows one tab window at a time and a
+            // tab open/close gives it a new server id.
+            if !tabChange, let windowNumber, let cachedNumber = binding.windowNumber,
+                cachedNumber != windowNumber
+            {
+                continue
+            }
             let distance =
                 abs(base.minX - frame.minX) + abs(base.minY - frame.minY)
                 + abs(base.width - frame.width)
@@ -1500,7 +1568,8 @@ final class LiveWindowGateway: WindowGateway {
         if ProcessInfo.processInfo.environment["TILED_DEBUG"] == "1" {
             NSLog(
                 "Tiled: [DEBUG-churn] frame=%@ candidates=%d chosen=%d",
-                "\(frame)", candidates.count, best?.id ?? -1)
+                frame.map { "\($0)" } ?? "unreadable",
+                candidates.count, best?.id ?? -1)
         }
         return best
     }
@@ -1567,6 +1636,15 @@ final class LiveWindowGateway: WindowGateway {
         Self.applyMessagingTimeout(element)
         // The one read before the adoption.
         let frame = Self.frame(of: element)
+        // Read once here: the server id is the churn identity that the
+        // frame cannot be when a tab bar appears mid-switch, and the
+        // creation route below hands it to the list diff.
+        let windowNumber = windowNumberReader(element)
+        if windowNumber != nil {
+            // A newborn's first adoption may have cached no id; read the
+            // held elements now so the churn match has something to compare.
+            refreshWindowNumbers(for: pid)
+        }
         let token = UInt(CFHash(element))
         // A focus read may have adopted this window first, and a managed
         // window re-notified reuses its handle: report the existing handle
@@ -1586,9 +1664,9 @@ final class LiveWindowGateway: WindowGateway {
                 observedTokens: Set(observed.values.map(\.token)),
                 observedElements: observed.values.compactMap(\.element)),
             seen: creationSeenTokens[pid]?.contains(token) ?? false,
-            churnCandidate: frame.map {
-                Self.hasChurnCandidate(frame: $0, pid: pid, bindings: bindings)
-            } ?? false)
+            churnCandidate: Self.hasChurnCandidate(
+                frame: frame, windowNumber: windowNumber, pid: pid,
+                bindings: bindings))
         switch route {
         case .unreadable, .confirmChurn:
             return false
@@ -1615,19 +1693,47 @@ final class LiveWindowGateway: WindowGateway {
         }
     }
 
-    /// Whether an observed window of `pid` sits close enough to `frame`
-    /// that the newborn could be its churned identity: a held element plus
-    /// a last-read frame within the churn tolerance. The app-list half of
+    /// Whether an observed window of `pid` could be the newborn's churned
+    /// identity: the same window server id, a held element plus a
+    /// last-read frame within the churn tolerance, or a tab-bar frame
+    /// change (Terminal's tab-window swap). The app-list half of
     /// `churnedHandle` is deliberately left out — this is the cheap
     /// pre-filter that decides whether paying that read is necessary, so
     /// it must be a superset of what `churnedHandle` can adopt from.
     static func hasChurnCandidate(
-        frame: CGRect, pid: pid_t, bindings: [WindowHandle: WindowBinding]
+        frame: CGRect?, windowNumber: CGWindowID? = nil, pid: pid_t,
+        bindings: [WindowHandle: WindowBinding]
     ) -> Bool {
         bindings.values.contains {
-            $0.pid == pid && $0.observedKey != nil && $0.element != nil
-                && ($0.lastFrame.map { churnFramesClose($0, frame) } ?? false)
+            guard $0.pid == pid, $0.observedKey != nil, $0.element != nil
+            else { return false }
+            if Self.sameWindowNumber($0.windowNumber, windowNumber) {
+                return true
+            }
+            guard let frame, let lastFrame = $0.lastFrame else { return false }
+            // A tab-bar change carries a new server id: Terminal swaps
+            // the visible tab window. It is a churn candidate anyway.
+            if Self.framesFormTabBarChange(lastFrame, frame) {
+                return true
+            }
+            // Both ids readable and different: a different window, even
+            // when it answers at the same frame.
+            if let windowNumber, let cachedNumber = $0.windowNumber,
+                cachedNumber != windowNumber
+            {
+                return false
+            }
+            return Self.churnFramesClose(lastFrame, frame)
         }
+    }
+
+    /// Two readable window-server ids are the same window exactly when
+    /// they are equal. A nil on either side proves nothing.
+    private static func sameWindowNumber(
+        _ lhs: CGWindowID?, _ rhs: CGWindowID?
+    ) -> Bool {
+        guard let lhs, let rhs else { return false }
+        return lhs == rhs
     }
 
     /// One window-creation notification for `pid`, resolved by diffing the
@@ -1644,13 +1750,13 @@ final class LiveWindowGateway: WindowGateway {
         // is processed; that focus-only binding (never observed, never
         // given a record) must not shadow the birth the way a managed
         // window's does.
-        let observedBindings = bindings.filter {
+        var observedBindings = bindings.filter {
             $0.value.pid == pid && $0.value.observedKey != nil
         }
         let observedTokens = Set(observedBindings.values.map(\.token))
         let observedElements = observedBindings.values.compactMap(\.element)
         var seen = creationSeenTokens[pid] ?? []
-        var newborns: [(element: AXUIElement, frame: CGRect?)] = []
+        var newborns: [(element: AXUIElement, frame: CGRect?, number: CGWindowID?)] = []
         for element in listed {
             let token = UInt(CFHash(element))
             guard
@@ -1667,17 +1773,30 @@ final class LiveWindowGateway: WindowGateway {
             // read budget's clock only advances at a read's return, and an
             // unbounded attribute read would block ~6 s per listed window.
             Self.applyMessagingTimeout(element)
-            newborns.append((element, Self.frame(of: element)))
+            newborns.append(
+                (
+                    element, Self.frame(of: element),
+                    windowNumberReader(element)
+                ))
         }
         creationSeenTokens[pid] = seen
         if ProcessInfo.processInfo.environment["TILED_DEBUG"] == "1", !newborns.isEmpty {
             let frames = newborns.map { $0.frame.map { "\($0)" } ?? "unreadable" }
+            let numbers = newborns.map { $0.number.map { "\($0)" } ?? "?" }
             NSLog(
-                "Tiled: [DEBUG-birth] pid=%d listed=%d observed=%d newborn=%d frames=%@",
+                "Tiled: [DEBUG-birth] pid=%d listed=%d observed=%d newborn=%d frames=%@ numbers=%@",
                 pid, listed.count, observedBindings.count, newborns.count,
-                frames.joined(separator: "; "))
+                frames.joined(separator: "; "), numbers.joined(separator: "; "))
         }
-        for (element, newbornFrame) in newborns {
+        if newborns.contains(where: { $0.number != nil }) {
+            // The candidates' ids may have been unreadable at their first
+            // adoption; read them now so a moved-frame churn can match.
+            refreshWindowNumbers(for: pid)
+            observedBindings = bindings.filter {
+                $0.value.pid == pid && $0.value.observedKey != nil
+            }
+        }
+        for (element, newbornFrame, newbornNumber) in newborns {
             // A focus read may have adopted this window first: reuse that
             // handle so focus and birth share one identity instead of
             // forking a second record for the same window. A managed
@@ -1687,12 +1806,14 @@ final class LiveWindowGateway: WindowGateway {
                 $0.value.pid == pid
                     && ($0.value.element.map { CFEqual($0, element) } ?? false)
             })?.key
-            if existing == nil, let newbornFrame {
+            if existing == nil {
                 // Tab churn: the same on-screen window under a new
-                // identity adopts its observed handle, never births.
+                // identity adopts its observed handle, never births. The
+                // server id recognizes it even when a tab bar appearing
+                // grew the frame in the same gesture.
                 existing = Self.churnedHandle(
-                    frame: newbornFrame, listed: listed,
-                    candidates: observedBindings)
+                    frame: newbornFrame, windowNumber: newbornNumber,
+                    listed: listed, candidates: observedBindings)
             }
             if let existing {
                 let token = UInt(CFHash(element))
@@ -2459,6 +2580,36 @@ final class LiveWindowGateway: WindowGateway {
         }
     }
 
+    /// The window server's id a binding knows, read from the held element
+    /// when the first adoption could not cache it. A newborn element can
+    /// be adopted before the window server names its id, so the binding
+    /// would otherwise carry a nil identity forever — and a later element
+    /// churn (Terminal's tab bar appearing) has nothing to match against.
+    /// The answer is cached on the binding once read.
+    private func resolvedWindowNumber(for handle: WindowHandle) -> CGWindowID? {
+        guard var binding = bindings[handle] else { return nil }
+        if let cached = binding.windowNumber { return cached }
+        guard let element = binding.element,
+            let number = windowNumberReader(element)
+        else { return nil }
+        binding.windowNumber = number
+        bindings[handle] = binding
+        if ProcessInfo.processInfo.environment["TILED_DEBUG"] == "1" {
+            NSLog("Tiled: [DEBUG-obs] win%d number resolved=%u", handle.id, number)
+        }
+        return number
+    }
+
+    /// Backfills the window-server ids of `pid`'s bindings before a churn
+    /// match. Only bindings whose first adoption left the id unread pay a
+    /// read, and the answer is cached, so this converges after one pass.
+    private func refreshWindowNumbers(for pid: pid_t) {
+        let handles = bindings.filter { $0.value.pid == pid }.map(\.key)
+        for handle in handles where bindings[handle]?.windowNumber == nil {
+            _ = resolvedWindowNumber(for: handle)
+        }
+    }
+
     /// Stable handle for a live element: reuses the existing handle when
     /// the element is already registered, issues a fresh one otherwise.
     /// (The controller used to scan records with `CFEqual`; the registry
@@ -2475,10 +2626,37 @@ final class LiveWindowGateway: WindowGateway {
         }
         // A held element can stop comparing equal to the app's fresh
         // reference for the same window after a display teardown (the
-        // death rule relies on the same fact). Fall back to geometry:
-        // same pid, last-read frame within a point. Adopt the fresh
-        // element so CFEqual routing recovers with it — but only when
-        // the held element is provably stale: geometry alone cannot
+        // death rule relies on the same fact). The window server's own
+        // id is the window's identity across that churn: it is stable
+        // while the element is replaced, unlike the frame. Terminal
+        // replaces its window element on every tab switch, and opening
+        // the first tab grows the window as the tab bar appears in the
+        // same gesture, so the frame alone cannot recognize it. A number
+        // match is conclusive — two different windows never share a
+        // server id — so it adopts without the staleness read the
+        // frame fallback needs. The id is cached at adoption for the
+        // death oracle (see `windowServerListing`). Terminal's tabs are
+        // separate windows though: opening the first tab can reveal a new
+        // window whose id changes with it, and the frame fallback's
+        // tab-bar shape is the identity there.
+        let elementNumber = windowNumberReader(element)
+        if let number = elementNumber {
+            refreshWindowNumbers(for: pid)
+            let inherited = bindings
+                .filter { $0.value.pid == pid && $0.value.windowNumber == number }
+                .keys
+                .sorted(by: { $0.id < $1.id })
+                .first
+            if let inherited {
+                adopt(
+                    inherited, element: element, token: UInt(CFHash(element)),
+                    frames: AXWindowFrames(element: element), pid: pid)
+                return inherited
+            }
+        }
+        // No server id (or no match): fall back to geometry. Adopt the
+        // fresh element so CFEqual routing recovers with it — but only
+        // when the held element is provably stale: geometry alone cannot
         // tell the churned reference of the SAME window from a
         // DIFFERENT window that happens to share its frame (Firefox's
         // tab tear-out opens the detached window on the source
@@ -2487,9 +2665,21 @@ final class LiveWindowGateway: WindowGateway {
         if let frame = Self.frame(of: element) {
             var matching: [WindowHandle] = []
             for (handle, binding) in bindings where binding.pid == pid {
-                guard let cached = binding.lastFrame,
-                      Self.framesClose(cached, frame)
-                else { continue }
+                guard let cached = binding.lastFrame else { continue }
+                let sameFrame = Self.framesClose(cached, frame)
+                let tabChange = Self.framesFormTabBarChange(cached, frame)
+                guard sameFrame || tabChange else { continue }
+                // Both ids readable and different: a different window,
+                // even when it answers at the same frame (the Firefox
+                // tear-off shape the staleness guard exists for). A
+                // tab-bar change is the Terminal tab-window exception:
+                // it carries a new server id.
+                if !tabChange, let elementNumber,
+                    let cachedNumber = binding.windowNumber,
+                    cachedNumber != elementNumber
+                {
+                    continue
+                }
                 matching.append(handle)
             }
             if !matching.isEmpty {
@@ -2544,6 +2734,13 @@ final class LiveWindowGateway: WindowGateway {
     /// on the shared observer, so routing follows the adopted identity;
     /// otherwise the old CFHash stayed registered and the fresh element's
     /// notifications fell through.
+    ///
+    /// A churned identity also reports one frame change after the new
+    /// element is registered. The resize that replaced the element could
+    /// not be delivered under the old identity — Terminal grows the
+    /// window for a tab bar as it replaces the element — so this read is
+    /// the only chance the tracker gets to see it. An unchanged frame is
+    /// a no-op there.
     private func adopt(
         _ handle: WindowHandle, element: AXUIElement?, token: UInt,
         frames: WindowFrames, pid: pid_t
@@ -2591,6 +2788,12 @@ final class LiveWindowGateway: WindowGateway {
             } else {
                 registry.finish(key: token, pid: pid, outcome: .observerUnavailable)
             }
+            // The new identity's first frame read is authoritative: a
+            // resize that happened during the replacement had no observed
+            // element to report it. The ordinary change path diffs it
+            // against the tracker's baseline, so a moved frame reaches the
+            // self-resize repair and an unchanged one is a no-op.
+            bindings[handle]?.changeHandler?()
             return
         }
         bindings[handle] = binding

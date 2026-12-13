@@ -70,7 +70,7 @@ and dead combos.
 
 ```bash
 swift build            # debug build
-make check             # unit suite (1396 tests) and the published count
+make check             # unit suite (1406 tests) and the published count
 make app               # release build bundled as build/Tiled.app
 ```
 

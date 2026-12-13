@@ -621,9 +621,10 @@ final class LiveGatewayWiringTests: XCTestCase {
             "a live window the app still lists never adopts")
     }
 
-    func testChurnIgnoresDistantFrame() {
+    func testChurnIgnoresADistantFrameWithoutAWindowNumber() {
         // A closed window replaced by a cascaded newcomer keeps the
-        // count flat, but the frame moved: that birth still sizes.
+        // count flat, but the frame moved: that birth still sizes. With
+        // no server id to prove otherwise, the frame is all there is.
         let me = ProcessInfo.processInfo.processIdentifier
         let held = AXUIElementCreateApplication(me)
         let stranger = AXUIElementCreateApplication(1)
@@ -639,7 +640,7 @@ final class LiveGatewayWiringTests: XCTestCase {
             LiveWindowGateway.churnedHandle(
                 frame: CGRect(x: 10, y: 10, width: 800, height: 600),
                 listed: [stranger], candidates: [handle: binding]),
-            "a frame that moved is a new window, not churn")
+            "without a server id, a frame that moved is a new window")
     }
 
     func testChurnNeedsALastFrame() {
@@ -745,13 +746,220 @@ final class LiveGatewayWiringTests: XCTestCase {
             "a jitter-scale drift is churn, not a birth")
     }
 
+    func testChurnAdoptsTheSameWindowNumberAcrossAMovedFrame() {
+        // Terminal replaces its window element on every tab switch, and
+        // opening the first tab grows the window as the tab bar appears.
+        // The frame moved, but the window server's id did not: the id is
+        // the window's identity across the churn.
+        let me = ProcessInfo.processInfo.processIdentifier
+        let stranger = AXUIElementCreateApplication(1)
+        let slot = CGRect(x: 0, y: 4, width: 839, height: 1015)
+        let grown = CGRect(x: 0, y: 4, width: 839, height: 1061)
+        let handle = WindowHandle(id: 7)
+        let binding = LiveWindowGateway.WindowBinding(
+            element: AXUIElementCreateApplication(me), pid: me,
+            frames: FakeWindowFrames(frame: slot), token: 42,
+            observedKey: 42, changeHandler: nil,
+            destructionHandler: nil, lastFrame: slot,
+            windowNumber: 4242)
+
+        XCTAssertEqual(
+            LiveWindowGateway.churnedHandle(
+                frame: grown, windowNumber: 4242, listed: [stranger],
+                candidates: [handle: binding]),
+            handle,
+            "the same server id adopts even though the tab bar moved the frame")
+    }
+
+    func testChurnRejectsAMovedFrameWithADifferentWindowNumber() {
+        // Both ids readable and different: this is a different window,
+        // even at a frame the held window once had. The window server id
+        // is what keeps Firefox's tear-out from stealing the source tile.
+        let me = ProcessInfo.processInfo.processIdentifier
+        let stranger = AXUIElementCreateApplication(1)
+        let frame = CGRect(x: 0, y: 4, width: 839, height: 1015)
+        let handle = WindowHandle(id: 7)
+        let binding = LiveWindowGateway.WindowBinding(
+            element: AXUIElementCreateApplication(me), pid: me,
+            frames: FakeWindowFrames(frame: frame), token: 42,
+            observedKey: 42, changeHandler: nil,
+            destructionHandler: nil, lastFrame: frame,
+            windowNumber: 4242)
+
+        XCTAssertNil(
+            LiveWindowGateway.churnedHandle(
+                frame: frame, windowNumber: 9999, listed: [stranger],
+                candidates: [handle: binding]),
+            "a different server id is never this window")
+    }
+
+    func testChurnAdoptsATabBarFrameChangeAcrossAWindowSwap() {
+        // Terminal represents each tab as its own window and shows one
+        // at a time. Opening the first tab reveals a new window with a
+        // new server id and grows it for the tab bar, keeping the screen
+        // top-left. That is still the same terminal window to the user.
+        let me = ProcessInfo.processInfo.processIdentifier
+        let stranger = AXUIElementCreateApplication(1)
+        let oldFrame = CGRect(x: 0, y: 571, width: 902, height: 559)
+        let tabBarFrame = CGRect(x: 0, y: 535, width: 902, height: 595)
+        let handle = WindowHandle(id: 7)
+        let binding = LiveWindowGateway.WindowBinding(
+            element: AXUIElementCreateApplication(me), pid: me,
+            frames: FakeWindowFrames(frame: oldFrame), token: 42,
+            observedKey: 42, changeHandler: nil,
+            destructionHandler: nil, lastFrame: oldFrame,
+            windowNumber: 225)
+
+        XCTAssertEqual(
+            LiveWindowGateway.churnedHandle(
+                frame: tabBarFrame, windowNumber: 234, listed: [stranger],
+                candidates: [handle: binding]),
+            handle,
+            "a tab bar changing the height at the same top-left is the same window")
+    }
+
+    func testChurnRejectsATabBarFrameThatMovesItsTopEdge() {
+        // A frame that moved its screen top edge is a different window,
+        // not a tab bar appearing: the tab bar only changes the height.
+        let me = ProcessInfo.processInfo.processIdentifier
+        let stranger = AXUIElementCreateApplication(1)
+        let oldFrame = CGRect(x: 0, y: 571, width: 902, height: 559)
+        let moved = CGRect(x: 0, y: 500, width: 902, height: 595)
+        let handle = WindowHandle(id: 7)
+        let binding = LiveWindowGateway.WindowBinding(
+            element: AXUIElementCreateApplication(me), pid: me,
+            frames: FakeWindowFrames(frame: oldFrame), token: 42,
+            observedKey: 42, changeHandler: nil,
+            destructionHandler: nil, lastFrame: oldFrame,
+            windowNumber: 225)
+
+        XCTAssertNil(
+            LiveWindowGateway.churnedHandle(
+                frame: moved, windowNumber: 234, listed: [stranger],
+                candidates: [handle: binding]),
+            "a moved top edge is not a tab-bar change")
+    }
+
+    func testChurnCandidateFindsATabBarFrameChange() {
+        // The creation-notification prefilter must spend the app-list
+        // read for the tab-bar shape: the server id changed with the
+        // visible tab window, so geometry is the only signal left.
+        let me = ProcessInfo.processInfo.processIdentifier
+        let oldFrame = CGRect(x: 0, y: 571, width: 902, height: 559)
+        let tabBarFrame = CGRect(x: 0, y: 535, width: 902, height: 595)
+        let handle = WindowHandle(id: 7)
+        let binding = LiveWindowGateway.WindowBinding(
+            element: AXUIElementCreateApplication(me), pid: me,
+            frames: FakeWindowFrames(frame: oldFrame), token: 42,
+            observedKey: 42, changeHandler: nil,
+            destructionHandler: nil, lastFrame: oldFrame,
+            windowNumber: 225)
+
+        XCTAssertTrue(
+            LiveWindowGateway.hasChurnCandidate(
+                frame: tabBarFrame, windowNumber: 234, pid: me,
+                bindings: [handle: binding]),
+            "a tab-bar change is a churn candidate despite the new server id")
+    }
+
+    func testChurnCandidateByWindowNumberNeedsNoCloseFrame() {
+        // The direct birth path's cheap pre-filter must recognize the
+        // same window by id even when the frame moved: Terminal grows the
+        // window in the same gesture that replaces the element.
+        let me = ProcessInfo.processInfo.processIdentifier
+        let slot = CGRect(x: 0, y: 4, width: 839, height: 1015)
+        let grown = CGRect(x: 0, y: 4, width: 839, height: 1061)
+        let handle = WindowHandle(id: 7)
+        let binding = LiveWindowGateway.WindowBinding(
+            element: AXUIElementCreateApplication(me), pid: me,
+            frames: FakeWindowFrames(frame: slot), token: 42,
+            observedKey: 42, changeHandler: nil,
+            destructionHandler: nil, lastFrame: slot,
+            windowNumber: 4242)
+
+        XCTAssertTrue(
+            LiveWindowGateway.hasChurnCandidate(
+                frame: grown, windowNumber: 4242, pid: me,
+                bindings: [handle: binding]),
+            "a matching server id is a churn candidate without a close frame")
+        XCTAssertFalse(
+            LiveWindowGateway.hasChurnCandidate(
+                frame: grown, windowNumber: 9999, pid: me,
+                bindings: [handle: binding]),
+            "a different server id is not a candidate")
+    }
+
+    func testFocusReadAdoptsAChurnedElementByWindowNumber() {
+        // A focus read is the cheap moment a tab switch is resolved. The
+        // fresh element's frame has grown, so the geometry fallback would
+        // issue a new handle; the cached server id keeps the tiled one.
+        let driver = FakeAXObserverDriver()
+        let me = ProcessInfo.processInfo.processIdentifier
+        let frame = CGRect(x: 0, y: 4, width: 839, height: 1015)
+        let gateway = makeGateway(
+            observerDriver: driver,
+            windowNumberReader: { _ in 4242 })
+        let handle = gateway.registerTestWindow(
+            pid: me, token: 7001, frames: FakeWindowFrames(frame: frame))
+        var changes = 0
+        gateway.observe(handle, onChange: { changes += 1 }, onDestroyed: {})
+        gateway.adoptTestWindow(
+            handle, token: 7001, frames: FakeWindowFrames(frame: frame))
+        let fresh = AXUIElementCreateApplication(me + 1)
+        gateway.setTestFocusedAXWindow { (fresh, me) }
+
+        let focused = gateway.focusedWindow()
+
+        XCTAssertEqual(
+            focused, handle,
+            "the server id keeps the identity the frame fallback would fork")
+        XCTAssertEqual(
+            changes, 1,
+            "the churned element reports its first frame through the change path")
+    }
+
+    func testFocusReadBackfillsAWindowNumberTheFirstAdoptionMissed() {
+        // A newborn element can be adopted before the window server names
+        // its id. The churn match must read the held element's id then,
+        // or a later element churn has nothing to compare against.
+        let driver = FakeAXObserverDriver()
+        let me = ProcessInfo.processInfo.processIdentifier
+        let frame = CGRect(x: 0, y: 4, width: 839, height: 1015)
+        let held = AXUIElementCreateApplication(me)
+        var number: CGWindowID?
+        let gateway = makeGateway(
+            observerDriver: driver,
+            windowNumberReader: { _ in number })
+        let handle = gateway.registerTestWindow(
+            pid: me, token: 7001, frames: FakeWindowFrames(frame: frame),
+            element: held)
+        var changes = 0
+        gateway.observe(handle, onChange: { changes += 1 }, onDestroyed: {})
+        // The first adoption's read raced the id: nothing cached.
+        gateway.adoptTestWindow(
+            handle, token: 7001, frames: FakeWindowFrames(frame: frame),
+            element: held)
+        // The id answers by the next focus read.
+        number = 4242
+        let fresh = AXUIElementCreateApplication(me + 1)
+        gateway.setTestFocusedAXWindow { (fresh, me) }
+
+        let focused = gateway.focusedWindow()
+
+        XCTAssertEqual(focused, handle, "the backfilled id keeps the handle")
+        XCTAssertEqual(
+            changes, 1,
+            "the churned element still reports its first frame once")
+    }
+
     // MARK: Churn pre-filter (the direct birth path's one ambiguity)
 
     func testChurnCandidateIsACloseFrameOfTheSameObservedPid() {
         // The direct birth path consults the app's fresh window list only
         // for a shape that could be a churned identity: a held observed
         // window of the same pid whose last-read frame is within the churn
-        // tolerance. Everything else is a genuine newborn.
+        // tolerance (or whose server id matches). Everything else is a
+        // genuine newborn.
         let me = ProcessInfo.processInfo.processIdentifier
         let frame = CGRect(x: 0, y: 4, width: 839, height: 1015)
         let handle = WindowHandle(id: 7)
@@ -775,7 +983,7 @@ final class LiveGatewayWiringTests: XCTestCase {
             LiveWindowGateway.hasChurnCandidate(
                 frame: frame.offsetBy(dx: 20, dy: 0), pid: me,
                 bindings: bindings),
-            "a frame the window moved to is a new window, not a candidate")
+            "without a server id, a frame the window moved to is not a candidate")
         XCTAssertFalse(
             LiveWindowGateway.hasChurnCandidate(
                 frame: frame, pid: me + 1, bindings: bindings),
@@ -919,10 +1127,14 @@ final class LiveGatewayWiringTests: XCTestCase {
 
         gateway.adoptTestWindow(a, token: 99, frames: newFrames)
 
+        XCTAssertEqual(
+            changes, 1,
+            "the churned identity reports one frame read, so a resize that "
+                + "the old element could not deliver still reaches the tracker")
         driver.deliver(kAXWindowResizedNotification as String, token: 42)
-        XCTAssertEqual(changes, 0, "the stale token no longer routes")
+        XCTAssertEqual(changes, 1, "the stale token no longer routes")
         driver.deliver(kAXWindowResizedNotification as String, token: 99)
-        XCTAssertEqual(changes, 1, "the adopted token routes")
+        XCTAssertEqual(changes, 2, "the adopted token routes")
         XCTAssertEqual(gateway.frame(of: a), newFrames.frame())
         XCTAssertEqual(
             driver.observers.first?.notifications.count, 6,

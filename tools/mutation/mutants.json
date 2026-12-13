@@ -308,8 +308,8 @@
  [
   "LiveWindowGateway.swift",
   "churn ignores geometry (any same-app birth adopts)",
-  "                Self.churnFramesClose(base, frame),",
-  "                true,"
+  "            let sameFrame = Self.churnFramesClose(base, frame)",
+  "            let sameFrame = true"
  ],
  [
   "TilingController.swift",
@@ -1291,15 +1291,63 @@
  ],
  [
   "LiveWindowGateway.swift",
-  "churn pre-filter never finds a candidate (a tab switch quarter-sizes the tile)",
-  "                && ($0.lastFrame.map { churnFramesClose($0, frame) } ?? false)",
-  "                && false"
+  "churn pre-filter never matches a frame (a frame-only tab switch forges a second identity)",
+  "            return Self.churnFramesClose(lastFrame, frame)",
+  "            return false"
+ ],
+ [
+  "LiveWindowGateway.swift",
+  "churn pre-filter ignores a tab-bar frame change (the open tab becomes a new window)",
+  "            if Self.framesFormTabBarChange(lastFrame, frame) {",
+  "            if false {"
+ ],
+ [
+  "LiveWindowGateway.swift",
+  "tab-bar frame changes never match (the open tab never adopts its tiled window)",
+  "        return delta > churnTolerance && delta <= tabBarHeightAllowance",
+  "        return false"
+ ],
+ [
+  "LiveWindowGateway.swift",
+  "churn pre-filter ignores the window-server id (a tab bar resize forges a second identity)",
+  "            if Self.sameWindowNumber($0.windowNumber, windowNumber) {",
+  "            if false {"
+ ],
+ [
+  "LiveWindowGateway.swift",
+  "churn ignores the window-server id (a tab bar resize forges a second identity for the tile)",
+  "        if let windowNumber {\n            let inherited = candidates",
+  "        if let windowNumber, false {\n            let inherited = candidates"
+ ],
+ [
+  "LiveWindowGateway.swift",
+  "focus-read churn ignores the window-server id (a tab bar resize forks the tile)",
+  "        if let number = elementNumber {",
+  "        if let number = elementNumber, false {"
+ ],
+ [
+  "LiveWindowGateway.swift",
+  "churn adopts a different window at the same frame (the Firefox tear-out steals the tile)",
+  "            if !tabChange, let windowNumber, let cachedNumber = binding.windowNumber,\n                cachedNumber != windowNumber\n            {\n                continue\n            }",
+  "            if false {\n                continue\n            }"
+ ],
+ [
+  "LiveWindowGateway.swift",
+  "churn adoption drops the frame report (a resize under the new identity is never repaired)",
+  "            bindings[handle]?.changeHandler?()\n            return",
+  "            return"
+ ],
+ [
+  "LiveWindowGateway.swift",
+  "a raced window number is never resolved (a churn after a missed id forks the tile)",
+  "        guard let element = binding.element,\n            let number = windowNumberReader(element)\n        else { return nil }",
+  "        guard false, let element = binding.element,\n            let number = windowNumberReader(element)\n        else { return nil }"
  ],
  [
   "LiveWindowGateway.swift",
   "churn pre-filter counts focus-only bindings (a birth on a focus-adopted window confirms)",
-  "            $0.pid == pid && $0.observedKey != nil && $0.element != nil",
-  "            $0.pid == pid && $0.element != nil"
+  "            guard $0.pid == pid, $0.observedKey != nil, $0.element != nil",
+  "            guard $0.pid == pid, $0.element != nil"
  ],
  [
   "TilingController.swift",

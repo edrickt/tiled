@@ -81,7 +81,14 @@ sizing itself, an app growing or shrinking a window to its content. The slot
 still owns the frame, so the canvas re-holds the window on its slot rect once
 the app's frames go quiet — one occupant's write, never a reassert: nobody
 dragged an edge, so no splitter is reconciled from the app's frame and no
-neighbour is re-derived, and an app's own geometry can never narrow a tile. The
+neighbour is re-derived, and an app's own geometry can never narrow a tile. An
+element replacement does not lose the resize: a tab bar appearing grows the
+window in the same gesture that Terminal replaces its window element, and the
+new element inherits the handle by the window-server id (or, when Terminal
+swaps the visible tab window itself and the id changes with it, by the
+tab-bar shape: the same screen top-left and a tab-bar-sized height change)
+and reports its first frame once, which is what lets the growth reach this
+repair. The
 app's answer to that write is its floor: a window whose app rounds to a
 character grid or holds a minimum size keeps the size it can reach and is not
 written to on every frame it emits, so a self-resize cannot become a write loop.
@@ -177,7 +184,7 @@ _Code_: `FrameWriter.Result.stands` (the one read every push path shares); `Menu
 _Avoid_: refused, ignored write, hidden-canvas failure, rollback
 
 **Birth**:
-A window the OS has just created. Tiled adopts it as an untiled managed window at the frame its app opened it at: it never resizes a birth and never auto-tiles it, so the size and position the app chose are what the user sees. The creation notification names the newborn window itself, and its frame is read once on delivery and handed over with the birth, so the record needs no second look at the window. The gateway still adopts a churned identity (a Terminal tab switch replaces its window element) instead of birthing it, and an unreadable or dead-on-arrival delivery claims nothing.
+A window the OS has just created. Tiled adopts it as an untiled managed window at the frame its app opened it at: it never resizes a birth and never auto-tiles it, so the size and position the app chose are what the user sees. The creation notification names the newborn window itself, and its frame is read once on delivery and handed over with the birth, so the record needs no second look at the window. The gateway still adopts a churned identity (a Terminal tab switch replaces its window element) instead of birthing it, and an unreadable or dead-on-arrival delivery claims nothing. A churn is resolved by the window server's id first, so a fresh element that found the window under a new frame still keeps the tile; when Terminal swaps the visible tab window and the id changes with it, the tab-bar shape (the same screen top-left and a tab-bar-sized height change) identifies the replacement. The adoption reports one frame read so the resize reaches the self-resize repair.
 _Avoid_: auto-tile, new-window tiling, new-window resizing, quarter-sized birth
 _Code_: `TilingController.handleWindowCreated(_:at:)`, `LiveWindowGateway.BirthRoute`
 

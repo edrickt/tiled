@@ -66,7 +66,7 @@ Maintenance: after adding, moving, or deleting a source file, update the File in
 
 **Fix a close, prune, or slot-release bug.** Read `windowDestroyed`, `confirmDestroyed`, `releaseDead`, and `pruneDeadWindows` in `Sources/tiled/TilingController.swift`; `Sources/tiled/WindowGateway.swift` (`windowServerListing(of:)`, the oracle a display teardown cannot fake); and `Sources/tiled/LiveWindowGateway.swift` (`livenessPass`, `listedWindowNumbers`, the `AXWindowNumber` read in `adopt`). ADR 0006 explains the two death standards. Test with `swift test --filter ControllerBulkOperationTests`, `swift test --filter AXLivenessTests`, `swift test --filter LiveGatewayWiringTests`, `swift test --filter LidSleepWakeTests`, then `make check`.
 
-**Fix a drag or resize bug.** Read `Sources/tiled/DragTracker.swift` (gesture decision, echo suppression, and the app self-resize repair), `Sources/tiled/TilingSpace.swift` (`reflow`, `writeRects`), and the drag callbacks in `Sources/tiled/TilingController.swift`. Test with `swift test --filter DragTrackerTests`, `swift test --filter ReflowTests`, `swift test --filter SplitterBackupDragTests`, then `make check`.
+**Fix a drag or resize bug.** Read `Sources/tiled/DragTracker.swift` (gesture decision, echo suppression, and the app self-resize repair), `Sources/tiled/TilingSpace.swift` (`reflow`, `writeRects`), and the drag callbacks in `Sources/tiled/TilingController.swift`. If an app's own resize never reaches the tracker, read the AX adapter's element-churn adoption too (`LiveWindowGateway.handle(for:)`, `churnedHandle`, `adopt`, `framesFormTabBarChange`): a replaced element must inherit the handle by the window-server id, a Terminal tab-window swap by the tab-bar frame shape, and either adoption must report one frame read. Test with `swift test --filter DragTrackerTests`, `swift test --filter ReflowTests`, `swift test --filter SplitterBackupDragTests`, then `make check`.
 
 **Change undo behavior.** Read the undo chapter and restore functions in `Sources/tiled/TilingSpace.swift` and `restoreChapter` in `Sources/tiled/TilingController.swift`. Test with `swift test --filter UndoIntegrityTests`; run `make exhaustive` before hand-off.
 
@@ -80,7 +80,7 @@ Maintenance: after adding, moving, or deleting a source file, update the File in
 
 ## Tests
 
-Suites live in `Tests/tiledTests/` (85 files, 1396 tests on the current tree). The hermetic suite needs no AX grant, no display, and no runloop; it drives the engine through `FakeWindowGateway.swift`, `TilingSpaceHarness.swift`, and `ControllerHarness.swift`, with `LiveGatewayFakes.swift` covering the live adapter's hermetic seam.
+Suites live in `Tests/tiledTests/` (85 files, 1406 tests on the current tree). The hermetic suite needs no AX grant, no display, and no runloop; it drives the engine through `FakeWindowGateway.swift`, `TilingSpaceHarness.swift`, and `ControllerHarness.swift`, with `LiveGatewayFakes.swift` covering the live adapter's hermetic seam.
 
 | Layer | Suites |
 |---|---|

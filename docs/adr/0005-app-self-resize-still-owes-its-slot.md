@@ -48,3 +48,14 @@ A repair is invisible when the app refuses it beyond the canvas's one refusal
 sentence in the menu. The tracker's clock is now the coordinator's injected
 clock, so the debounce, the settle window, and the answer window are testable
 without a runloop.
+
+Amendment (element churn, reported live): the grow half of this rule could
+still be lost when the app replaced its window element in the same gesture.
+Opening Terminal's first tab shows the tab bar and grows the window as the
+element churns; the resize had no observed element to report it, so no repair
+was scheduled. The gateway now adopts the churned element by the window
+server's id (ADR 0006), or — when Terminal swaps the visible tab window and
+the id changes with it — by the tab-bar shape (same screen top-left, a
+tab-bar-sized height change), and reports one frame read through the ordinary
+change path, which is what carries that growth into this repair. No splitter
+rule changed.

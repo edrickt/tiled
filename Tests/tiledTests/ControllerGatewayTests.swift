@@ -948,6 +948,44 @@ final class ControllerGatewayTests: XCTestCase {
             "the repair never derives a splitter from the app's frame")
     }
 
+    func testAppSelfResizeGrowthIsRepairedOnItsSlot() {
+        // The reported bug: opening Terminal's first tab shows the tab
+        // bar and grows the window, with no hand on it. The slot still
+        // owns the frame, so the grown window is re-held there once its
+        // frames go quiet.
+        let resizing = ControllerHarness(
+            screens: [Self.screen],
+            deathConfirmation: 0,
+            now: { [self] in clock },
+            isMouseDown: { false })
+        let window = resizing.gateway.addWindow(
+            frame: CGRect(x: 0, y: 0, width: 800, height: 600))
+        resizing.gateway.focused = window
+        resizing.controller.handle(slot: .topLeft)
+        let canvas = localCanvas(resizing.controller)
+        let topLeft = canvas.rect(for: .topLeft)
+        XCTAssertEqual(resizing.gateway.frame(of: window), topLeft)
+        clock = clock.addingTimeInterval(5) // the user opens a tab later
+
+        // Terminal keeps the top edge and grows the bottom down.
+        var grown = topLeft
+        grown.origin.y -= 46
+        grown.size.height += 46
+        resizing.gateway.simulateChange(window, to: grown)
+
+        XCTAssertEqual(
+            resizing.gateway.frame(of: window), grown,
+            "nothing writes while the app's frames are still arriving")
+        resizing.dragEndFires.last?()
+
+        XCTAssertEqual(
+            resizing.gateway.frame(of: window), topLeft,
+            "the app's own growth is repaired onto its slot")
+        XCTAssertEqual(
+            localCanvas(resizing.controller).grid, canvas.grid,
+            "the repair never derives a splitter from the app's frame")
+    }
+
     // MARK: Undo integrity
 
     func testUndoDoesNotClobberAWindowThatRetookTheSlot() {

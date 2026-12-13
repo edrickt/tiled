@@ -1763,6 +1763,29 @@ final class DragTrackerTests: XCTestCase {
         XCTAssertEqual(grid(), GridLayout(), "and the grid still has not moved")
     }
 
+    func testButtonUpGrowthAlsoAsksForTheSlotBack() {
+        // The other direction of the same bug: opening Terminal's first
+        // tab shows the tab bar and grows the window, with no hand on it.
+        // The slot still owns the frame, so the growth is repaired once
+        // the app's frames go quiet, and no splitter moves.
+        isDown = false
+        let slot = CGRect(x: 0, y: 400, width: 500, height: 400)
+        armBaseline(1, .topLeft, frame: slot)
+        // The window's top stays and its bottom grows down, as Terminal's
+        // tab bar does.
+        let grown = CGRect(x: 0, y: 380, width: 500, height: 420)
+
+        tracker.handleChange(id: 1, frame: grown)
+
+        XCTAssertEqual(decisions, [], "the repair waits for the frames to go quiet")
+        XCTAssertEqual(grid(), GridLayout(), "a handless resize never moves a splitter")
+        XCTAssertEqual(dragEndFires.count, 1, "the quiet frame schedules the repair")
+
+        dragEndFires.last?()
+        XCTAssertEqual(decisions, [.selfResize(1)], "the slot is re-held, not reasserted")
+        XCTAssertEqual(grid(), GridLayout(), "and the grid still has not moved")
+    }
+
     func testSelfResizeAnswerIsAccepted() {
         // The app's answer to the repair is the size it can reach: a
         // character-cell grid, or a minimum size. Accepting it is what
