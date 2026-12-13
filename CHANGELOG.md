@@ -4,6 +4,20 @@ All notable changes to Tiled are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project
 uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.7.6] - 2026-12-13
+
+### Fixed
+
+- Opening a tab in a one-tab Terminal window no longer leaves the window
+  grown outside its tile. Terminal swaps the visible tab window and grows it
+  for the tab bar; the adapter recognizes that tab-bar shape, keeps the
+  tile, and the self-resize repair re-holds the slot once the app's frames
+  settle.
+- A window element replaced under a moved frame keeps its handle by the
+  cached window-server id, including when the first adoption read the id
+  before it answered. A different window at the same frame is still a new
+  window, so the Firefox tab tear-out guard is unchanged.
+
 ## [1.7.5] - 2026-12-12
 
 ### Fixed
