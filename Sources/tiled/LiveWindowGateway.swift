@@ -268,6 +268,13 @@ final class LiveWindowGateway: WindowGateway {
         /// does not answer the attribute, which costs the handle fast
         /// confirmation and nothing else.
         var windowNumber: CGWindowID? = nil
+        /// The visible Terminal window's `AXTabGroup` element token, cached
+        /// while the window is selected. Terminal gives each tab its own
+        /// window and swaps which one is visible when a tab opens, closes,
+        /// or is selected; while the group has two or more tabs the visible
+        /// window's tab group token survives the swap. Nil for apps without
+        /// tabs and for a single-tab Terminal window.
+        var tabGroupToken: UInt? = nil
     }
 
     /// The one registration per live handle.
@@ -441,6 +448,20 @@ final class LiveWindowGateway: WindowGateway {
     /// the corroboration is testable without a live window server;
     /// production reads CoreGraphics.
     private let windowServerNumbers: () -> Set<CGWindowID>?
+    /// One element's frame in AppKit coordinates, injected for the same
+    /// reason as `windowNumberReader`: successor checks read candidate
+    /// frames without a live Accessibility grant in tests.
+    private let elementFrameReader: (AXUIElement?) -> CGRect?
+    /// One element's visible `AXTabGroup` token, cached on Terminal
+    /// bindings. Injected so tab-group churn is testable without AX.
+    private let tabGroupTokenReader: (AXUIElement?) -> UInt?
+    /// Owning app bundle identifier per pid, used to keep tab-group
+    /// inspection scoped to Terminal. Injected so tests can script the
+    /// app identity without a running Terminal.
+    private let processBundleIdentifier: (pid_t) -> String?
+    /// Frames builder for an adopted element. Injected so successor and
+    /// churn adoption can be wired to scripted frames without AX.
+    private let framesFactory: (AXUIElement) -> WindowFrames
     /// The title-bar tap factory. Injected so the wiring tests never arm a
     /// real session event tap (which would consume the test machine's
     /// clicks); production creates the tap at session level.
@@ -497,6 +518,18 @@ final class LiveWindowGateway: WindowGateway {
         windowServerNumbers: @escaping () -> Set<CGWindowID>? = {
             LiveWindowGateway.listedWindowNumbers()
         },
+        elementFrameReader: @escaping (AXUIElement?) -> CGRect? = {
+            $0.flatMap { LiveWindowGateway.frame(of: $0) }
+        },
+        tabGroupTokenReader: @escaping (AXUIElement?) -> UInt? = {
+            LiveWindowGateway.tabGroupToken(of: $0)
+        },
+        processBundleIdentifier: @escaping (pid_t) -> String? = {
+            NSRunningApplication(processIdentifier: $0)?.bundleIdentifier
+        },
+        framesFactory: @escaping (AXUIElement) -> WindowFrames = {
+            AXWindowFrames(element: $0)
+        },
         titleBarTapFactory: @escaping (
             CGEventTapCallBack, CGEventMask, UnsafeMutableRawPointer?
         ) -> CFMachPort? = {
@@ -518,6 +551,10 @@ final class LiveWindowGateway: WindowGateway {
         self.windowList = windowList
         self.windowNumberReader = windowNumberReader
         self.windowServerNumbers = windowServerNumbers
+        self.elementFrameReader = elementFrameReader
+        self.tabGroupTokenReader = tabGroupTokenReader
+        self.processBundleIdentifier = processBundleIdentifier
+        self.framesFactory = framesFactory
         self.titleBarTapFactory = titleBarTapFactory
         self.scheduleRetry = scheduleRetry
         self.trustProbe = trustProbe
@@ -1508,13 +1545,17 @@ final class LiveWindowGateway: WindowGateway {
     /// never matches — that window is still a birth. The same stale gate
     /// admits a tab-bar frame change (`framesFormTabBarChange`): Terminal
     /// shows one tab window at a time, and opening the first tab reveals
-    /// a new window, with a new id, grown for the tab bar. When several
+    /// a new window, with a new id, grown for the tab bar. When the tab
+    /// bar is already showing, opening another tab swaps to a sibling tab
+    /// window at the same frame with a new id; the shared `AXTabGroup`
+    /// token (`tabGroupToken`) identifies that swap. When several
     /// candidates match, the closest frame wins and exact ties break to
     /// the smallest handle id, so the adoption never depends on
     /// Dictionary iteration order. Internal so the rule is pinned
     /// without an Accessibility grant.
     static func churnedHandle(
-        frame: CGRect?, windowNumber: CGWindowID? = nil, listed: [AXUIElement],
+        frame: CGRect?, windowNumber: CGWindowID? = nil,
+        tabGroupToken: UInt? = nil, listed: [AXUIElement],
         candidates: [WindowHandle: WindowBinding]
     ) -> WindowHandle? {
         // The id is conclusive: two windows never share one. Prefer the
@@ -1546,12 +1587,16 @@ final class LiveWindowGateway: WindowGateway {
             else { continue }
             let sameFrame = Self.churnFramesClose(base, frame)
             let tabChange = Self.framesFormTabBarChange(base, frame)
-            guard sameFrame || tabChange else { continue }
+            let tabGroupMatch =
+                tabGroupToken != nil && binding.tabGroupToken == tabGroupToken
+            guard sameFrame || tabChange || tabGroupMatch else { continue }
             // Both ids readable and different: a different window, even
-            // when it answers at the same frame. A tab-bar change is the
-            // exception: Terminal shows one tab window at a time and a
-            // tab open/close gives it a new server id.
-            if !tabChange, let windowNumber, let cachedNumber = binding.windowNumber,
+            // when it answers at the same frame. A tab-bar change or a
+            // shared Terminal tab group token is the exception: Terminal
+            // shows one tab window at a time and an open/close swaps in a
+            // different visible window with a new server id.
+            if !tabChange, !tabGroupMatch, let windowNumber,
+                let cachedNumber = binding.windowNumber,
                 cachedNumber != windowNumber
             {
                 continue
@@ -1640,6 +1685,7 @@ final class LiveWindowGateway: WindowGateway {
         // frame cannot be when a tab bar appears mid-switch, and the
         // creation route below hands it to the list diff.
         let windowNumber = windowNumberReader(element)
+        let tabGroupToken = terminalTabGroupToken(of: element, pid: pid)
         if windowNumber != nil {
             // A newborn's first adoption may have cached no id; read the
             // held elements now so the churn match has something to compare.
@@ -1665,7 +1711,8 @@ final class LiveWindowGateway: WindowGateway {
                 observedElements: observed.values.compactMap(\.element)),
             seen: creationSeenTokens[pid]?.contains(token) ?? false,
             churnCandidate: Self.hasChurnCandidate(
-                frame: frame, windowNumber: windowNumber, pid: pid,
+                frame: frame, windowNumber: windowNumber,
+                tabGroupToken: tabGroupToken, pid: pid,
                 bindings: bindings))
         switch route {
         case .unreadable, .confirmChurn:
@@ -1680,7 +1727,7 @@ final class LiveWindowGateway: WindowGateway {
             creationSeenTokens[pid, default: []].insert(token)
             let handle = WindowHandle(id: nextHandleID)
             nextHandleID += 1
-            let frames = AXWindowFrames(element: element)
+            let frames = framesFactory(element)
             bindings[handle] = WindowBinding(pid: pid, frames: frames, token: token)
             adopt(handle, element: element, token: token, frames: frames, pid: pid)
             if ProcessInfo.processInfo.environment["TILED_DEBUG"] == "1" {
@@ -1694,20 +1741,25 @@ final class LiveWindowGateway: WindowGateway {
     }
 
     /// Whether an observed window of `pid` could be the newborn's churned
-    /// identity: the same window server id, a held element plus a
-    /// last-read frame within the churn tolerance, or a tab-bar frame
-    /// change (Terminal's tab-window swap). The app-list half of
-    /// `churnedHandle` is deliberately left out — this is the cheap
-    /// pre-filter that decides whether paying that read is necessary, so
-    /// it must be a superset of what `churnedHandle` can adopt from.
+    /// identity: the same window server id, a matching Terminal tab group
+    /// token, a held element plus a last-read frame within the churn
+    /// tolerance, or a tab-bar frame change (Terminal's tab-window swap).
+    /// The app-list half of `churnedHandle` is deliberately left out —
+    /// this is the cheap pre-filter that decides whether paying that read
+    /// is necessary, so it must be a superset of what `churnedHandle` can
+    /// adopt from.
     static func hasChurnCandidate(
-        frame: CGRect?, windowNumber: CGWindowID? = nil, pid: pid_t,
+        frame: CGRect?, windowNumber: CGWindowID? = nil,
+        tabGroupToken: UInt? = nil, pid: pid_t,
         bindings: [WindowHandle: WindowBinding]
     ) -> Bool {
         bindings.values.contains {
             guard $0.pid == pid, $0.observedKey != nil, $0.element != nil
             else { return false }
             if Self.sameWindowNumber($0.windowNumber, windowNumber) {
+                return true
+            }
+            if let tabGroupToken, $0.tabGroupToken == tabGroupToken {
                 return true
             }
             guard let frame, let lastFrame = $0.lastFrame else { return false }
@@ -1756,7 +1808,11 @@ final class LiveWindowGateway: WindowGateway {
         let observedTokens = Set(observedBindings.values.map(\.token))
         let observedElements = observedBindings.values.compactMap(\.element)
         var seen = creationSeenTokens[pid] ?? []
-        var newborns: [(element: AXUIElement, frame: CGRect?, number: CGWindowID?)] = []
+        var newborns:
+            [(
+                element: AXUIElement, frame: CGRect?, number: CGWindowID?,
+                tabGroupToken: UInt?
+            )] = []
         for element in listed {
             let token = UInt(CFHash(element))
             guard
@@ -1776,7 +1832,8 @@ final class LiveWindowGateway: WindowGateway {
             newborns.append(
                 (
                     element, Self.frame(of: element),
-                    windowNumberReader(element)
+                    windowNumberReader(element),
+                    terminalTabGroupToken(of: element, pid: pid)
                 ))
         }
         creationSeenTokens[pid] = seen
@@ -1796,7 +1853,7 @@ final class LiveWindowGateway: WindowGateway {
                 $0.value.pid == pid && $0.value.observedKey != nil
             }
         }
-        for (element, newbornFrame, newbornNumber) in newborns {
+        for (element, newbornFrame, newbornNumber, newbornTabGroupToken) in newborns {
             // A focus read may have adopted this window first: reuse that
             // handle so focus and birth share one identity instead of
             // forking a second record for the same window. A managed
@@ -1810,14 +1867,17 @@ final class LiveWindowGateway: WindowGateway {
                 // Tab churn: the same on-screen window under a new
                 // identity adopts its observed handle, never births. The
                 // server id recognizes it even when a tab bar appearing
-                // grew the frame in the same gesture.
+                // grew the frame in the same gesture; Terminal's shared
+                // tab group token recognizes a sibling tab window at the
+                // same frame with a new server id.
                 existing = Self.churnedHandle(
                     frame: newbornFrame, windowNumber: newbornNumber,
+                    tabGroupToken: newbornTabGroupToken,
                     listed: listed, candidates: observedBindings)
             }
             if let existing {
                 let token = UInt(CFHash(element))
-                let frames = AXWindowFrames(element: element)
+                let frames = framesFactory(element)
                 adopt(
                     existing, element: element, token: token,
                     frames: frames, pid: pid)
@@ -1834,7 +1894,7 @@ final class LiveWindowGateway: WindowGateway {
             let handle = WindowHandle(id: nextHandleID)
             nextHandleID += 1
             let token = UInt(CFHash(element))
-            let frames = AXWindowFrames(element: element)
+            let frames = framesFactory(element)
             bindings[handle] = WindowBinding(
                 pid: pid, frames: frames, token: token)
             adopt(handle, element: element, token: token, frames: frames, pid: pid)
@@ -2610,6 +2670,127 @@ final class LiveWindowGateway: WindowGateway {
         }
     }
 
+    /// Whether `pid` is Terminal, the one app whose tabs are separate
+    /// windows hidden from its Accessibility window list. Tab-group
+    /// inspection stays scoped here so ordinary windows pay no extra AX
+    /// reads.
+    private func isTerminalProcess(_ pid: pid_t) -> Bool {
+        processBundleIdentifier(pid) == "com.apple.Terminal"
+    }
+
+    /// A visible Terminal window's tab group token, or nil outside
+    /// Terminal. Used at adoption to cache the token while the tab window
+    /// is listed; hidden sibling tab windows no longer answer it.
+    private func terminalTabGroupToken(of element: AXUIElement?, pid: pid_t) -> UInt? {
+        guard isTerminalProcess(pid) else { return nil }
+        return tabGroupTokenReader(element)
+    }
+
+    /// The successor index when one candidate frame/token pair is the
+    /// surviving visible window of the same Terminal tab group:
+    /// - when both sides know their tab group token, equal tokens match
+    ///   and different tokens never do (token beats any geometry);
+    /// - otherwise (the last remaining tab has lost the tab bar, so its
+    ///   token is nil) the same-frame or tab-bar height-change shape
+    ///   identifies the successor.
+    /// Among matches, an equal token outranks a frame match and the
+    /// closest frame breaks ties; dictionary/list order breaks exact
+    /// ties, so the choice is deterministic. Nil means no surviving tab
+    /// window: the destroy report is a real close.
+    static func tabGroupSuccessorIndex(
+        oldFrame: CGRect?, oldTabGroupToken: UInt?,
+        candidates: [(frame: CGRect?, tabGroupToken: UInt?)]
+    ) -> Int? {
+        var bestIndex: Int?
+        var bestRank = Int.max
+        var bestDistance = CGFloat.greatestFiniteMagnitude
+        for (index, candidate) in candidates.enumerated() {
+            var tokenMatch = false
+            if let oldTabGroupToken, let candidateToken = candidate.tabGroupToken {
+                guard oldTabGroupToken == candidateToken else { continue }
+                tokenMatch = true
+            }
+            if !tokenMatch {
+                guard let oldFrame, let candidateFrame = candidate.frame else { continue }
+                guard
+                    Self.churnFramesClose(oldFrame, candidateFrame)
+                        || Self.framesFormTabBarChange(oldFrame, candidateFrame)
+                else { continue }
+            }
+            let rank = tokenMatch ? 0 : 1
+            var distance: CGFloat = 0
+            if let oldFrame, let candidateFrame = candidate.frame {
+                distance =
+                    abs(oldFrame.minX - candidateFrame.minX)
+                    + abs(oldFrame.minY - candidateFrame.minY)
+                    + abs(oldFrame.width - candidateFrame.width)
+                    + abs(oldFrame.height - candidateFrame.height)
+            }
+            if rank < bestRank || (rank == bestRank && distance < bestDistance) {
+                bestRank = rank
+                bestDistance = distance
+                bestIndex = index
+            }
+        }
+        return bestIndex
+    }
+
+    /// A Terminal tab group outlives its selected tab window: closing a
+    /// selected tab destroys that window's element while the app reveals
+    /// another tab window at the same tile. Adopt the surviving sibling
+    /// onto the same handle and report its frame through the change path
+    /// instead of treating the destroy as a window close. A single-tab
+    /// window has no cached tab group token, so closing its last tab
+    /// stays a real close.
+    private func adoptTabGroupSuccessor(for handle: WindowHandle) -> Bool {
+        guard let binding = bindings[handle], binding.observedKey != nil,
+            let oldTabGroupToken = binding.tabGroupToken,
+            isTerminalProcess(binding.pid),
+            let listed = windowList(binding.pid)
+        else { return false }
+        var possible: [(element: AXUIElement, frame: CGRect?, tabGroupToken: UInt?)] = []
+        for element in listed {
+            if let held = binding.element, CFEqual(held, element) { continue }
+            let boundToAnother = bindings.contains { otherHandle, other in
+                guard otherHandle != handle, let otherElement = other.element
+                else { return false }
+                return CFEqual(otherElement, element)
+            }
+            if boundToAnother { continue }
+            Self.applyMessagingTimeout(element)
+            possible.append(
+                (
+                    element, elementFrameReader(element),
+                    terminalTabGroupToken(of: element, pid: binding.pid)
+                ))
+        }
+        let candidates = possible.map {
+            (frame: $0.frame, tabGroupToken: $0.tabGroupToken)
+        }
+        guard
+            let index = Self.tabGroupSuccessorIndex(
+                oldFrame: binding.lastFrame, oldTabGroupToken: oldTabGroupToken,
+                candidates: candidates)
+        else { return false }
+        let successor = possible[index].element
+        let newToken = UInt(CFHash(successor))
+        let oldKey = binding.observedKey
+        adopt(
+            handle, element: successor, token: newToken,
+            frames: framesFactory(successor), pid: binding.pid)
+        if oldKey == newToken {
+            // adopt's change report hangs off a token change; guarantee
+            // the frame read even on a hash collision.
+            bindings[handle]?.changeHandler?()
+        }
+        if ProcessInfo.processInfo.environment["TILED_DEBUG"] == "1" {
+            NSLog(
+                "Tiled: [DEBUG-churn] tab-group successor adopted win%d",
+                handle.id)
+        }
+        return true
+    }
+
     /// Stable handle for a live element: reuses the existing handle when
     /// the element is already registered, issues a fresh one otherwise.
     /// (The controller used to scan records with `CFEqual`; the registry
@@ -2637,9 +2818,11 @@ final class LiveWindowGateway: WindowGateway {
         // frame fallback needs. The id is cached at adoption for the
         // death oracle (see `windowServerListing`). Terminal's tabs are
         // separate windows though: opening the first tab can reveal a new
-        // window whose id changes with it, and the frame fallback's
-        // tab-bar shape is the identity there.
+        // window whose id changes with it, the frame fallback's tab-bar
+        // shape identifies that reveal, and a later tab open keeps the
+        // same `AXTabGroup` token across the same-frame window swap.
         let elementNumber = windowNumberReader(element)
+        let elementTabGroupToken = terminalTabGroupToken(of: element, pid: pid)
         if let number = elementNumber {
             refreshWindowNumbers(for: pid)
             let inherited = bindings
@@ -2650,7 +2833,7 @@ final class LiveWindowGateway: WindowGateway {
             if let inherited {
                 adopt(
                     inherited, element: element, token: UInt(CFHash(element)),
-                    frames: AXWindowFrames(element: element), pid: pid)
+                    frames: framesFactory(element), pid: pid)
                 return inherited
             }
         }
@@ -2662,19 +2845,22 @@ final class LiveWindowGateway: WindowGateway {
         // tab tear-out opens the detached window on the source
         // window's frame; adopting it silently untiled the original).
         // See `heldElementIsStale` and `inheritedHandle`.
-        if let frame = Self.frame(of: element) {
+        if let frame = elementFrameReader(element) {
             var matching: [WindowHandle] = []
             for (handle, binding) in bindings where binding.pid == pid {
                 guard let cached = binding.lastFrame else { continue }
                 let sameFrame = Self.framesClose(cached, frame)
                 let tabChange = Self.framesFormTabBarChange(cached, frame)
-                guard sameFrame || tabChange else { continue }
+                let tabGroupMatch =
+                    elementTabGroupToken != nil
+                    && binding.tabGroupToken == elementTabGroupToken
+                guard sameFrame || tabChange || tabGroupMatch else { continue }
                 // Both ids readable and different: a different window,
                 // even when it answers at the same frame (the Firefox
                 // tear-off shape the staleness guard exists for). A
-                // tab-bar change is the Terminal tab-window exception:
-                // it carries a new server id.
-                if !tabChange, let elementNumber,
+                // tab-bar change or a shared Terminal tab group token is
+                // the exception: it carries a new server id.
+                if !tabChange, !tabGroupMatch, let elementNumber,
                     let cachedNumber = binding.windowNumber,
                     cachedNumber != elementNumber
                 {
@@ -2686,7 +2872,7 @@ final class LiveWindowGateway: WindowGateway {
                 // One list read serves every candidate; only a geometry
                 // match pays for it. Nil means the app would not answer:
                 // membership is undeterminable, never "absent".
-                let listed = Self.appWindowList(pid: pid)
+                let listed = windowList(pid)
                 let candidates = matching.map { handle -> HandleCandidate in
                     let held = bindings[handle]?.element
                     let listedByApp = listed.map { list in
@@ -2707,7 +2893,7 @@ final class LiveWindowGateway: WindowGateway {
                 if let inherited = Self.inheritedHandle(candidates) {
                     adopt(
                         inherited, element: element, token: UInt(CFHash(element)),
-                        frames: AXWindowFrames(element: element), pid: pid)
+                        frames: framesFactory(element), pid: pid)
                     bindings[inherited]?.lastFrame = frame
                     return inherited
                 }
@@ -2723,7 +2909,7 @@ final class LiveWindowGateway: WindowGateway {
         let handle = WindowHandle(id: nextHandleID)
         nextHandleID += 1
         let token = UInt(CFHash(element))
-        let frames = AXWindowFrames(element: element)
+        let frames = framesFactory(element)
         bindings[handle] = WindowBinding(pid: pid, frames: frames, token: token)
         adopt(handle, element: element, token: token, frames: frames, pid: pid)
         return handle
@@ -2763,6 +2949,14 @@ final class LiveWindowGateway: WindowGateway {
         // not scratch the id an earlier adoption read.
         if let number = windowNumberReader(element) {
             binding.windowNumber = number
+        }
+        // Cache the visible tab group while this window is listed:
+        // Terminal hides sibling tabs from its window list, so the cached
+        // token is what lets a later tab swap identify the same group
+        // even under a new server id and an unchanged frame. A single-tab
+        // Terminal window (or any other app) clears it to nil.
+        if let element, isTerminalProcess(pid) {
+            binding.tabGroupToken = tabGroupTokenReader(element)
         }
         binding.token = token
         binding.frames = frames
@@ -2910,6 +3104,7 @@ final class LiveWindowGateway: WindowGateway {
             return
         }
         if notification == kAXUIElementDestroyedNotification as String {
+            if adoptTabGroupSuccessor(for: handle) { return }
             bindings[handle]?.destructionHandler?()
         } else {
             bindings[handle]?.changeHandler?()
@@ -3105,6 +3300,34 @@ final class LiveWindowGateway: WindowGateway {
         else { return nil }
         var id = CGWindowID()
         return getWindow(element, &id) == .success && id != 0 ? id : nil
+    }
+
+    /// The AXTabGroup child token of a visible Terminal window, or nil for
+    /// an app/window with no tab group (a single-tab Terminal window has
+    /// none either). Terminal shows one tab window at a time and swaps
+    /// which one is listed when a tab opens, closes, or is selected; the
+    /// tab group element and its token survive the swap while two or more
+    /// tabs remain. Read only when the owning app is Terminal, so apps
+    /// with ordinary windows pay no extra AX round trip.
+    static func tabGroupToken(of element: AXUIElement?) -> UInt? {
+        guard let element else { return nil }
+        var value: CFTypeRef?
+        guard
+            AXUIElementCopyAttributeValue(
+                element, kAXChildrenAttribute as CFString, &value) == .success,
+            let children = value as? [AXUIElement]
+        else { return nil }
+        for child in children {
+            Self.applyMessagingTimeout(child)
+            var roleValue: CFTypeRef?
+            guard
+                AXUIElementCopyAttributeValue(
+                    child, kAXRoleAttribute as CFString, &roleValue) == .success,
+                let role = roleValue as? String, role == "AXTabGroup"
+            else { continue }
+            return UInt(CFHash(child))
+        }
+        return nil
     }
 
     /// Whether `pid` still exists. `NSRunningApplication` knows every

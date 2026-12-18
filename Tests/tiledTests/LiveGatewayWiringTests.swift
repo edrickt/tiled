@@ -20,7 +20,13 @@ final class LiveGatewayWiringTests: XCTestCase {
         ownProcessID: @escaping () -> pid_t = { 0 },
         windowList: @escaping (pid_t) -> [AXUIElement]? = { _ in nil },
         windowNumberReader: @escaping (AXUIElement?) -> CGWindowID? = { _ in nil },
-        windowServerNumbers: @escaping () -> Set<CGWindowID>? = { nil }
+        windowServerNumbers: @escaping () -> Set<CGWindowID>? = { nil },
+        elementFrameReader: @escaping (AXUIElement?) -> CGRect? = { _ in nil },
+        tabGroupTokenReader: @escaping (AXUIElement?) -> UInt? = { _ in nil },
+        processBundleIdentifier: @escaping (pid_t) -> String? = { _ in nil },
+        framesFactory: @escaping (AXUIElement) -> WindowFrames = {
+            AXWindowFrames(element: $0)
+        }
     ) -> LiveWindowGateway {
         LiveWindowGateway(
             observerDriver: observerDriver,
@@ -34,6 +40,10 @@ final class LiveGatewayWiringTests: XCTestCase {
             windowList: windowList,
             windowNumberReader: windowNumberReader,
             windowServerNumbers: windowServerNumbers,
+            elementFrameReader: elementFrameReader,
+            tabGroupTokenReader: tabGroupTokenReader,
+            processBundleIdentifier: processBundleIdentifier,
+            framesFactory: framesFactory,
             // Never arm a real session tap in the suite: it would consume
             // the test machine's clicks for the rest of the run.
             titleBarTapFactory: { _, _, _ in nil })
@@ -840,6 +850,78 @@ final class LiveGatewayWiringTests: XCTestCase {
             "a moved top edge is not a tab-bar change")
     }
 
+    func testChurnAdoptsATabGroupSwapAtTheSameFrame() {
+        // Opening another Terminal tab while the tab bar is already shown
+        // swaps to a fresh tab window with a new server id at the same
+        // frame. The old visible window is hidden from the app's window
+        // list, and both sides of the swap carry the same AXTabGroup token.
+        let me = ProcessInfo.processInfo.processIdentifier
+        let stranger = AXUIElementCreateApplication(1)
+        let frame = CGRect(x: 0, y: 4, width: 839, height: 1015)
+        let handle = WindowHandle(id: 7)
+        let binding = LiveWindowGateway.WindowBinding(
+            element: AXUIElementCreateApplication(me), pid: me,
+            frames: FakeWindowFrames(frame: frame), token: 42,
+            observedKey: 42, changeHandler: nil,
+            destructionHandler: nil, lastFrame: frame,
+            windowNumber: 4242, tabGroupToken: 77)
+
+        XCTAssertEqual(
+            LiveWindowGateway.churnedHandle(
+                frame: frame, windowNumber: 9999, tabGroupToken: 77,
+                listed: [stranger], candidates: [handle: binding]),
+            handle,
+            "the same tab group swaps to a new visible tab window at the same frame")
+    }
+
+    func testChurnRejectsATabGroupSwapWithADifferentToken() {
+        // Another Terminal window can sit on the same frame, but its tab
+        // group token differs: the window-server id and tab group both
+        // say it is a different window, so it is a birth.
+        let me = ProcessInfo.processInfo.processIdentifier
+        let stranger = AXUIElementCreateApplication(1)
+        let frame = CGRect(x: 0, y: 4, width: 839, height: 1015)
+        let handle = WindowHandle(id: 7)
+        let binding = LiveWindowGateway.WindowBinding(
+            element: AXUIElementCreateApplication(me), pid: me,
+            frames: FakeWindowFrames(frame: frame), token: 42,
+            observedKey: 42, changeHandler: nil,
+            destructionHandler: nil, lastFrame: frame,
+            windowNumber: 4242, tabGroupToken: 77)
+
+        XCTAssertNil(
+            LiveWindowGateway.churnedHandle(
+                frame: frame, windowNumber: 9999, tabGroupToken: 88,
+                listed: [stranger], candidates: [handle: binding]),
+            "a different tab group token is never this window")
+    }
+
+    func testChurnCandidateFindsATabGroupSwapAtTheSameFrame() {
+        // The direct birth path's prefilter must pay for the app-list read
+        // when the tab group token matches, even though the frame did not
+        // move and the server id changed.
+        let me = ProcessInfo.processInfo.processIdentifier
+        let frame = CGRect(x: 0, y: 4, width: 839, height: 1015)
+        let handle = WindowHandle(id: 7)
+        let binding = LiveWindowGateway.WindowBinding(
+            element: AXUIElementCreateApplication(me), pid: me,
+            frames: FakeWindowFrames(frame: frame), token: 42,
+            observedKey: 42, changeHandler: nil,
+            destructionHandler: nil, lastFrame: frame,
+            windowNumber: 4242, tabGroupToken: 77)
+
+        XCTAssertTrue(
+            LiveWindowGateway.hasChurnCandidate(
+                frame: frame, windowNumber: 9999, tabGroupToken: 77,
+                pid: me, bindings: [handle: binding]),
+            "the matching tab group token is a churn candidate at the same frame")
+        XCTAssertFalse(
+            LiveWindowGateway.hasChurnCandidate(
+                frame: frame, windowNumber: 9999, tabGroupToken: 88,
+                pid: me, bindings: [handle: binding]),
+            "a different tab group token is not a candidate")
+    }
+
     func testChurnCandidateFindsATabBarFrameChange() {
         // The creation-notification prefilter must spend the app-list
         // read for the tab-bar shape: the server id changed with the
@@ -950,6 +1032,57 @@ final class LiveGatewayWiringTests: XCTestCase {
         XCTAssertEqual(
             changes, 1,
             "the churned element still reports its first frame once")
+    }
+
+    func testFocusReadAdoptsATabGroupSwapAtTheSameFrame() {
+        // Opening a tab while the tab bar is already shown swaps the
+        // visible Terminal window at the same frame: a new server id, but
+        // the same AXTabGroup token. The focus read must keep the handle.
+        let driver = FakeAXObserverDriver()
+        let me = ProcessInfo.processInfo.processIdentifier
+        let frame = CGRect(x: 0, y: 4, width: 839, height: 1015)
+        let held = AXUIElementCreateApplication(me)
+        let fresh = AXUIElementCreateApplication(me + 1)
+        let gateway = makeGateway(
+            observerDriver: driver,
+            windowList: { _ in [fresh] },
+            windowNumberReader: { element in
+                guard let element else { return nil }
+                return CFEqual(element, held) ? 4242 : 9999
+            },
+            elementFrameReader: { element in
+                guard let element else { return nil }
+                return CFEqual(element, held) || CFEqual(element, fresh)
+                    ? frame : nil
+            },
+            tabGroupTokenReader: { element in
+                guard let element else { return nil }
+                return CFEqual(element, held) || CFEqual(element, fresh)
+                    ? 77 : nil
+            },
+            processBundleIdentifier: { _ in "com.apple.Terminal" })
+        let handle = gateway.registerTestWindow(
+            pid: me, token: 7001, frames: FakeWindowFrames(frame: frame),
+            element: held)
+        var changes = 0
+        var destroys = 0
+        gateway.observe(
+            handle, onChange: { changes += 1 },
+            onDestroyed: { destroys += 1 })
+        gateway.adoptTestWindow(
+            handle, token: 7001, frames: FakeWindowFrames(frame: frame),
+            element: held)
+        gateway.setTestFocusedAXWindow { (fresh, me) }
+
+        let focused = gateway.focusedWindow()
+
+        XCTAssertEqual(
+            focused, handle,
+            "the shared tab group token keeps the handle across the tab swap")
+        XCTAssertEqual(
+            changes, 1,
+            "the swapped-in tab window reports its first frame through the change path")
+        XCTAssertEqual(destroys, 0, "a focus read is never a destroy")
     }
 
     // MARK: Churn pre-filter (the direct birth path's one ambiguity)
@@ -1782,5 +1915,195 @@ final class LiveGatewayWiringTests: XCTestCase {
         XCTAssertEqual(
             gateway.windowServerListing(of: handle), true,
             "the churned element kept the window's server id")
+    }
+
+    // MARK: Terminal tab-group successor on destroy
+
+    func testTabSuccessorPrefersTheMatchingTabGroupToken() {
+        let old = CGRect(x: 0, y: 39, width: 902, height: 565)
+        let candidates: [(frame: CGRect?, tabGroupToken: UInt?)] = [
+            (frame: old, tabGroupToken: 88),
+            (frame: old.offsetBy(dx: 40, dy: 0), tabGroupToken: 77),
+            (frame: old, tabGroupToken: nil),
+        ]
+
+        XCTAssertEqual(
+            LiveWindowGateway.tabGroupSuccessorIndex(
+                oldFrame: old, oldTabGroupToken: 77, candidates: candidates),
+            1,
+            "the same tab group token outranks a closer frame")
+    }
+
+    func testTabSuccessorMatchesTheLastTabByTabBarShape() {
+        // Closing the selected tab of a two-tab Terminal window leaves one
+        // tab, so the surviving window loses the tab bar and shrinks while
+        // keeping its top-left. It has no tab group child any more, so the
+        // tab-bar frame shape is the successor signal.
+        let old = CGRect(x: 0, y: 565, width: 902, height: 565)
+        let withoutTabBar = CGRect(x: 0, y: 601, width: 902, height: 529)
+
+        XCTAssertEqual(
+            LiveWindowGateway.tabGroupSuccessorIndex(
+                oldFrame: old, oldTabGroupToken: 77,
+                candidates: [(frame: withoutTabBar, tabGroupToken: nil)]),
+            0,
+            "a tab-bar shrinking at the same screen top-left is the last tab")
+        XCTAssertNil(
+            LiveWindowGateway.tabGroupSuccessorIndex(
+                oldFrame: old, oldTabGroupToken: 77,
+                candidates: [
+                    (frame: withoutTabBar, tabGroupToken: 88)
+                ]),
+            "a different tab group is never adopted by frame shape")
+    }
+
+    func testDestroyedTabWindowAdoptsTheRemainingTabWindow() {
+        // Closing the selected Terminal tab destroys its window element
+        // while a sibling tab remains. The gateway must adopt that
+        // sibling onto the same handle and report its frame, not report
+        // the window destroyed and release the tile.
+        let driver = FakeAXObserverDriver()
+        let me = ProcessInfo.processInfo.processIdentifier
+        let oldElement = AXUIElementCreateApplication(me)
+        let sibling = AXUIElementCreateApplication(me + 1)
+        let oldFrame = CGRect(x: 0, y: 565, width: 902, height: 565)
+        let siblingFrame = CGRect(x: 0, y: 565, width: 902, height: 565)
+        let elementFrames: [UInt: CGRect] = [
+            UInt(CFHash(oldElement)): oldFrame,
+            UInt(CFHash(sibling)): siblingFrame,
+        ]
+        let tabTokens: [UInt: UInt] = [
+            UInt(CFHash(oldElement)): 77,
+            UInt(CFHash(sibling)): 77,
+        ]
+        let numbers: [UInt: CGWindowID] = [
+            UInt(CFHash(oldElement)): 4242,
+            UInt(CFHash(sibling)): 9999,
+        ]
+        let gateway = makeGateway(
+            observerDriver: driver,
+            windowList: { _ in [sibling] },
+            windowNumberReader: { element in
+                element.flatMap { numbers[UInt(CFHash($0))] }
+            },
+            windowServerNumbers: { [9999] },
+            elementFrameReader: { element in
+                element.flatMap { elementFrames[UInt(CFHash($0))] }
+            },
+            tabGroupTokenReader: { element in
+                element.flatMap { tabTokens[UInt(CFHash($0))] }
+            },
+            processBundleIdentifier: { _ in "com.apple.Terminal" },
+            framesFactory: { element in
+                FakeWindowFrames(frame: elementFrames[UInt(CFHash(element))])
+            })
+        let handle = gateway.registerTestWindow(
+            pid: me, token: 7001, frames: FakeWindowFrames(frame: oldFrame),
+            element: oldElement)
+        var changes = 0
+        var destroys = 0
+        gateway.observe(
+            handle, onChange: { changes += 1 },
+            onDestroyed: { destroys += 1 })
+        gateway.adoptTestWindow(
+            handle, token: 7001, frames: FakeWindowFrames(frame: oldFrame),
+            element: oldElement)
+
+        gateway.handleAXNotification(
+            notification: kAXUIElementDestroyedNotification as String,
+            token: 7001)
+
+        XCTAssertEqual(destroys, 0, "the tab group is still open in another tab")
+        XCTAssertEqual(
+            changes, 1,
+            "the surviving tab window inherits the handle and reports its frame")
+        XCTAssertEqual(
+            gateway.frame(of: handle), siblingFrame,
+            "the handle now reads the surviving tab window's frame")
+        XCTAssertEqual(
+            gateway.windowServerListing(of: handle), true,
+            "the handle cached the surviving tab window's server id")
+    }
+
+    func testDestroyedTabWindowWithoutASurvivingSiblingStillReportsDestroyed() {
+        // Closing the last tab of a Terminal window has no successor:
+        // another Terminal window at the same frame with a different tab
+        // group must never inherit the closed window's handle.
+        let driver = FakeAXObserverDriver()
+        let me = ProcessInfo.processInfo.processIdentifier
+        let oldElement = AXUIElementCreateApplication(me)
+        let otherGroup = AXUIElementCreateApplication(me + 1)
+        let frame = CGRect(x: 0, y: 565, width: 902, height: 565)
+        let elementFrames: [UInt: CGRect] = [
+            UInt(CFHash(oldElement)): frame,
+            UInt(CFHash(otherGroup)): frame,
+        ]
+        let tabTokens: [UInt: UInt] = [
+            UInt(CFHash(oldElement)): 77,
+            UInt(CFHash(otherGroup)): 88,
+        ]
+        let gateway = makeGateway(
+            observerDriver: driver,
+            windowList: { _ in [otherGroup] },
+            elementFrameReader: { element in
+                element.flatMap { elementFrames[UInt(CFHash($0))] }
+            },
+            tabGroupTokenReader: { element in
+                element.flatMap { tabTokens[UInt(CFHash($0))] }
+            },
+            processBundleIdentifier: { _ in "com.apple.Terminal" })
+        let handle = gateway.registerTestWindow(
+            pid: me, token: 7001, frames: FakeWindowFrames(frame: frame),
+            element: oldElement)
+        var changes = 0
+        var destroys = 0
+        gateway.observe(
+            handle, onChange: { changes += 1 },
+            onDestroyed: { destroys += 1 })
+        gateway.adoptTestWindow(
+            handle, token: 7001, frames: FakeWindowFrames(frame: frame),
+            element: oldElement)
+
+        gateway.handleAXNotification(
+            notification: kAXUIElementDestroyedNotification as String,
+            token: 7001)
+
+        XCTAssertEqual(destroys, 1, "a closed window with no successor reports destroyed")
+        XCTAssertEqual(changes, 0, "no frame report for a destroy")
+    }
+
+    func testDestroyedSingleTabTerminalWindowIsNotAdoptedByFrame() {
+        // A single-tab Terminal window has no tab group token to prove a
+        // surviving sibling. Closing it is a real close even when another
+        // Terminal window happens to sit on the same frame.
+        let driver = FakeAXObserverDriver()
+        let me = ProcessInfo.processInfo.processIdentifier
+        let oldElement = AXUIElementCreateApplication(me)
+        let otherWindow = AXUIElementCreateApplication(me + 1)
+        let frame = CGRect(x: 0, y: 565, width: 902, height: 565)
+        let gateway = makeGateway(
+            observerDriver: driver,
+            windowList: { _ in [otherWindow] },
+            elementFrameReader: { _ in frame },
+            tabGroupTokenReader: { _ in nil },
+            processBundleIdentifier: { _ in "com.apple.Terminal" })
+        let handle = gateway.registerTestWindow(
+            pid: me, token: 7001, frames: FakeWindowFrames(frame: frame),
+            element: oldElement)
+        var changes = 0
+        var destroys = 0
+        gateway.observe(
+            handle, onChange: { changes += 1 },
+            onDestroyed: { destroys += 1 })
+        gateway.adoptTestWindow(
+            handle, token: 7001, frames: FakeWindowFrames(frame: frame),
+            element: oldElement)
+
+        gateway.handleAXNotification(
+            notification: kAXUIElementDestroyedNotification as String,
+            token: 7001)
+
+        XCTAssertEqual(destroys, 1, "a single tab closing is a real close")
+        XCTAssertEqual(changes, 0)
     }
 }

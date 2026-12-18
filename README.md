@@ -30,6 +30,8 @@ Native macOS window tiling with global hotkeys. It covers quarters, sixths, and 
   the window server's own window list confirms the close, so a display
   change that churns a live window's Accessibility element cannot untangle
   the board
+- Terminal tabs keep their tile: opening or closing a tab follows Terminal's
+  swapped tab window on the same handle instead of releasing the slot
 
 ## Install
 
@@ -70,7 +72,7 @@ and dead combos.
 
 ```bash
 swift build            # debug build
-make check             # unit suite (1406 tests) and the published count
+make check             # unit suite (1415 tests) and the published count
 make app               # release build bundled as build/Tiled.app
 ```
 

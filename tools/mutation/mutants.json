@@ -1328,7 +1328,7 @@
  [
   "LiveWindowGateway.swift",
   "churn adopts a different window at the same frame (the Firefox tear-out steals the tile)",
-  "            if !tabChange, let windowNumber, let cachedNumber = binding.windowNumber,\n                cachedNumber != windowNumber\n            {\n                continue\n            }",
+  "            if !tabChange, !tabGroupMatch, let windowNumber,\n                let cachedNumber = binding.windowNumber,\n                cachedNumber != windowNumber\n            {\n                continue\n            }",
   "            if false {\n                continue\n            }"
  ],
  [
@@ -1408,5 +1408,41 @@
   "a window-server absence never confirms (every close waits out the confirmation)",
   "        return listed.contains(number)",
   "        return true"
+ ],
+ [
+  "LiveWindowGateway.swift",
+  "tab-group token never matches churn at the same frame (the open tab forges a second identity)",
+  "            let tabGroupMatch =\n                tabGroupToken != nil && binding.tabGroupToken == tabGroupToken",
+  "            let tabGroupMatch = false"
+ ],
+ [
+  "LiveWindowGateway.swift",
+  "churn pre-filter ignores the tab-group token (a same-frame tab swap becomes a birth)",
+  "            if let tabGroupToken, $0.tabGroupToken == tabGroupToken {\n                return true\n            }",
+  "            if false {\n                return true\n            }"
+ ],
+ [
+  "LiveWindowGateway.swift",
+  "destroying a selected Terminal tab reports a close instead of adopting the surviving tab (the tile is untiled)",
+  "        if notification == kAXUIElementDestroyedNotification as String {\n            if adoptTabGroupSuccessor(for: handle) { return }\n            bindings[handle]?.destructionHandler?()",
+  "        if notification == kAXUIElementDestroyedNotification as String {\n            bindings[handle]?.destructionHandler?()"
+ ],
+ [
+  "LiveWindowGateway.swift",
+  "tab successor adopts a different tab group at the same frame (another Terminal window steals the tile)",
+  "                guard oldTabGroupToken == candidateToken else { continue }",
+  "                guard oldTabGroupToken == candidateToken || true else { continue }"
+ ],
+ [
+  "LiveWindowGateway.swift",
+  "tab successor ignores the tab-bar shape when the last tab remains (closing one of two tabs untiles the window)",
+  "                guard\n                    Self.churnFramesClose(oldFrame, candidateFrame)\n                        || Self.framesFormTabBarChange(oldFrame, candidateFrame)\n                else { continue }",
+  "                guard\n                    Self.churnFramesClose(oldFrame, candidateFrame)\n                else { continue }"
+ ],
+ [
+  "LiveWindowGateway.swift",
+  "tab-group token is never cached on adoption (same-frame tab swaps and closes lose the group)",
+  "        if let element, isTerminalProcess(pid) {\n            binding.tabGroupToken = tabGroupTokenReader(element)\n        }",
+  "        if false, let element, isTerminalProcess(pid) {\n            binding.tabGroupToken = tabGroupTokenReader(element)\n        }"
  ]
 ]

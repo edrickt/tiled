@@ -4,6 +4,20 @@ All notable changes to Tiled are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project
 uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- Closing a tab in a multi-tab Terminal window keeps the window in its tile.
+  Terminal destroys the selected tab's window and reveals a sibling tab
+  window; the adapter adopts the surviving tab window on the same handle
+  instead of reporting a close, using the shared `AXTabGroup` token, or the
+  tab-bar shape when only one tab remains. The self-resize repair re-holds
+  the slot if the tab bar disappeared.
+- Opening another tab while Terminal's tab bar is already showing keeps the
+  window's handle instead of adopting the new tab window as a second birth
+  at the same frame: the shared `AXTabGroup` token identifies the swap.
+
 ## [1.7.6] - 2026-12-13
 
 ### Fixed

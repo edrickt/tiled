@@ -202,6 +202,11 @@ tell you which app took it.
   holds a minimum size keeps the size it can reach instead of being written
   to on every frame it emits. An expanded window keeps covering the screen,
   and a fullscreen presentation is left alone until it ends.
+- **Terminal tabs stay in their tile.** Opening another tab or closing a tab
+  swaps Terminal's underlying accessible window while the tab group remains;
+  Tiled follows the surviving tab window on the same handle, so the tile is
+  never released by a tab swap. Closing the window's last tab is still a
+  real close.
 - Use the untile row in the menu (**Untile 1 Window** / **Untile N
   Windows**, titled by count) to float every tiled window on the focused
   canvas at the quarter footprint, or open a
